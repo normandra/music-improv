@@ -1740,6 +1740,7 @@ export class ChordLab {
             .join('')
         : '';
 
+    const prevStripScroll = headEl.querySelector('.prog-strip')?.scrollLeft || 0;
     headEl.innerHTML = `
       <div class="prog-strip" aria-label="Chord progression">${progStrip}</div>
 
@@ -1824,6 +1825,31 @@ export class ChordLab {
     const revBtn = headEl.querySelector('#chg-reveal-btn');
     if (revBtn) revBtn.onclick = () => this._revealCurrentChange();
     headEl.querySelector('#chg-next-btn').onclick = () => this._advanceChange(1);
+    this._centerProgStrip(headEl, prevStripScroll);
+  }
+
+  _centerProgStrip(headEl, prevScroll = 0) {
+    const strip = headEl?.querySelector('.prog-strip');
+    const activeChip = strip?.querySelector('.prog-chip.is-active');
+    if (!strip || !activeChip) return;
+    strip.scrollLeft = prevScroll;
+    const run = () => {
+      if (strip.scrollWidth <= strip.clientWidth + 4) return;
+      const targetLeft = Math.max(
+        0,
+        Math.min(
+          strip.scrollWidth - strip.clientWidth,
+          activeChip.offsetLeft - (strip.clientWidth - activeChip.offsetWidth) / 2
+        )
+      );
+      if (typeof strip.scrollTo === 'function') {
+        strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
+      } else {
+        strip.scrollLeft = targetLeft;
+      }
+    };
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+    else run();
   }
 
   // =====================================================================
@@ -1883,6 +1909,7 @@ export class ChordLab {
       })
       .join('');
 
+    const prevStripScroll = headEl.querySelector('.prog-strip')?.scrollLeft || 0;
     headEl.innerHTML = `
       <div class="prog-strip" aria-label="Position lock progression">${progStrip}</div>
       ${
@@ -2054,5 +2081,6 @@ export class ChordLab {
       ps.revealed = !ps.hideUntilReveal;
       this._renderPositionView();
     };
+    this._centerProgStrip(headEl, prevStripScroll);
   }
 }

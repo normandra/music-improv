@@ -559,6 +559,7 @@ export class ImprovStudio {
       extraActionsHtml = `<button type="button" class="btn-secondary btn-sm" id="imp-hear-btn">Strum</button>`;
     }
 
+    const prevStripScroll = headEl.querySelector('.prog-strip')?.scrollLeft || 0;
     headEl.innerHTML = `
       <div class="prog-strip" aria-label="Chart progression">${stripHtml}</div>
       <div class="explore-hero-rail">
@@ -606,6 +607,29 @@ export class ImprovStudio {
         if (line) this.synth.strumChord(line.notes);
         this._renderStage();
       };
+    }
+
+    const strip = headEl.querySelector('.prog-strip');
+    const activeChip = strip?.querySelector('.prog-chip.is-active');
+    if (strip && activeChip) {
+      strip.scrollLeft = prevStripScroll;
+      const run = () => {
+        if (strip.scrollWidth <= strip.clientWidth + 4) return;
+        const targetLeft = Math.max(
+          0,
+          Math.min(
+            strip.scrollWidth - strip.clientWidth,
+            activeChip.offsetLeft - (strip.clientWidth - activeChip.offsetWidth) / 2
+          )
+        );
+        if (typeof strip.scrollTo === 'function') {
+          strip.scrollTo({ left: targetLeft, behavior: 'smooth' });
+        } else {
+          strip.scrollLeft = targetLeft;
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(run);
+      else run();
     }
   }
 

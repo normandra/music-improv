@@ -108,6 +108,7 @@ export class FretboardView {
       masteryData: {},
     };
     this.svg = null;
+    this._lastFocusKey = null;
     this._render();
   }
 
@@ -659,8 +660,69 @@ export class FretboardView {
     }
     svg.appendChild(hitGroup);
 
+    const prevScrollLeft = this.container.scrollLeft || 0;
     this.container.replaceChildren(svg);
     this.svg = svg;
+    this.container.scrollLeft = prevScrollLeft;
+    this._syncScrollFocus();
+  }
+
+  _syncScrollFocus() {
+    if (!this.container) return;
+
+    let focusKey = null;
+    let targetSvgX = null;
+
+    if (this.state.windowRange && Array.isArray(this.state.windowRange)) {
+      const [wMin, wMax] = this.state.windowRange;
+      focusKey = `win:${wMin}-${wMax}`;
+      targetSvgX = (getFretCenterX(wMin) + getFretCenterX(wMax)) / 2;
+    } else {
+      const focusMarkers = (this.state.markers || []).filter(
+        (m) => m.role !== 'wrong' && m.role !== 'user'
+      );
+      if (focusMarkers.length > 0) {
+        const subset =
+          focusMarkers.length > 5
+            ? focusMarkers.filter((m) => m.role === 'root')
+            : focusMarkers;
+        const list = subset.length > 0 ? subset : focusMarkers;
+        focusKey = `mk:${list.map((m) => `${m.stringNum}-${m.fret}`).sort().join(',')}`;
+        targetSvgX =
+          list.reduce((sum, m) => sum + getFretCenterX(m.fret), 0) / list.length;
+      } else if (this.state.activeFretRange) {
+        const [fMin, fMax] = this.state.activeFretRange;
+        if (fMin > 0 || fMax < MAX_FRET) {
+          focusKey = `rng:${fMin}-${fMax}`;
+          targetSvgX = (getFretCenterX(fMin) + getFretCenterX(fMax)) / 2;
+        }
+      }
+    }
+
+    if (!focusKey || targetSvgX === null || focusKey === this._lastFocusKey) {
+      return;
+    }
+    this._lastFocusKey = focusKey;
+
+    const runScroll = () => {
+      if (!this.container) return;
+      const sw = this.container.scrollWidth;
+      const cw = this.container.clientWidth;
+      if (sw <= cw + 4) return;
+      const pxX = (targetSvgX / VIEW_W) * sw;
+      const desired = Math.max(0, Math.min(sw - cw, pxX - cw / 2));
+      if (typeof this.container.scrollTo === 'function') {
+        this.container.scrollTo({ left: desired, behavior: 'smooth' });
+      } else {
+        this.container.scrollLeft = desired;
+      }
+    };
+
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(runScroll);
+    } else {
+      runScroll();
+    }
   }
 
   _renderMarkerList(svg, list, isSecondary) {
