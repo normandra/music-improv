@@ -1,6 +1,7 @@
 /**
  * Mode 1: Fretboard Mastery Trainer
- * Sub-tabs: Identify, Find on Neck, Hands-Free Tempo Drill, Explore.
+ * Sub-tabs: Identify, Find, Intervals, Hands-Free, Explore.
+ * Uses a calm collapsible Customize drawer (closed by default) and supports live mic input.
  */
 
 import {
@@ -17,6 +18,7 @@ import {
   getStringInfo,
   normalizePc,
 } from '../theory/music.js';
+import { INTERVAL_SPECS, solveIntervalTargets } from '../theory/scales.js';
 import {
   cellKey,
   getSummaryStats,
@@ -42,7 +44,6 @@ const FRET_PRESETS = [
   { id: '0-15', label: '0–15', min: 0, max: 15 },
 ];
 
-// Piano-aligned 2-row note pad layout: top = accidentals, bottom = naturals
 const ACCIDENTAL_ROW = [
   { pc: 1, slot: 1 },
   { pc: 3, slot: 2 },
@@ -52,6 +53,7 @@ const ACCIDENTAL_ROW = [
   { pc: 10, slot: 6 },
 ];
 const NATURAL_ROW = [0, 2, 4, 5, 7, 9, 11];
+const EXPLORE_INTERVAL_IDS = ['b3', '3', '5', 'b7', '7', '8ve'];
 
 function arraysEqual(a, b) {
   if (a.length !== b.length) return false;
@@ -61,14 +63,16 @@ function arraysEqual(a, b) {
 }
 
 export class FretboardTrainer {
-  constructor(rootEl, { synth, settings, session, onSettingsChange }) {
+  constructor(rootEl, { synth, settings, session, micActive = false, onSettingsChange }) {
     this.rootEl = rootEl;
     this.synth = synth;
     this.settings = settings;
+    this.micActive = micActive;
     this.onSettingsChange = onSettingsChange;
 
-    this.subTab = 'identify'; // 'identify' | 'find' | 'handsfree' | 'explore'
+    this.subTab = 'identify'; // 'identify' | 'find' | 'intervals' | 'handsfree' | 'explore'
     this.filters = { ...settings.fretboardFilters };
+    this.filtersOpen = false;
 
     this.session = session || {
       attempts: 0,
@@ -77,18 +81,17 @@ export class FretboardTrainer {
       bestStreak: 0,
     };
 
-    // Sub-tab states
     this.identifyState = {
       target: null,
       answeredPc: null,
       isCorrect: null,
       startMs: 0,
-      pendingAccidental: 0, // -1 flat, 1 sharp, 0 none
+      pendingAccidental: 0,
       lastKey: null,
     };
 
     this.findState = {
-      scope: 'single', // 'single' | 'all'
+      scope: 'single',
       targetPc: 0,
       targetStringNum: 3,
       targets: [],
@@ -100,9 +103,18 @@ export class FretboardTrainer {
       lastKey: null,
     };
 
+    this.intervalState = {
+      mode: 'sprint', // 'sprint' | 'explore'
+      data: null,
+      wrongCell: null,
+      solved: false,
+      hint: '',
+      exploreRoot: { stringNum: 5, fret: 5 },
+    };
+
     this.handsFreeState = {
-      scope: 'single', // 'single' | 'all'
-      intervalSec: 5, // 0 = manual
+      scope: 'single',
+      intervalSec: 5,
       metronome: true,
       running: false,
       revealed: false,
@@ -114,8 +126,8 @@ export class FretboardTrainer {
     };
 
     this.exploreState = {
-      selected: null, // { stringNum, fret, midi, pc }
-      ghostMode: 'natural', // 'none' | 'natural' | 'all'
+      selected: null,
+      ghostMode: 'natural',
     };
 
     this._timers = new Set();
@@ -155,13 +167,97 @@ export class FretboardTrainer {
 
   setNotation(notation) {
     this.settings = { ...this.settings, notation };
+    if (this.subTab === 'intervals' && this.intervalState.data) {
+      this.intervalState.data = solveIntervalTargets({
+        rootString: this.intervalState.data.rootString,
+        rootFret: this.intervalState.data.rootFret,
+        intervalId: this.intervalState.data.spec.id,
+        notation,
+      });
+    }
     this._updateFretboard();
     this._renderPanel();
   }
 
+  setMicActive(active) {
+    this.micActive = Boolean(active);
+    this._renderPanel();
+  }
+
+  onMicNote(reading) {
+    if (!reading) return;
+    const notation = this.settings.notation;
+
+    if (this.subTab === 'identify') {
+      if (this.identifyState.target && this.identifyState.answeredPc === null) {
+        this._submitIdentifyAnswer(reading.pc, { fromMic: true });
+      }
+      return;
+    }
+
+    if (this.subTab === 'find') {
+      const st = this.findState;
+      if (st.completed || st.targets.length === 0) return;
+
+      const unfoundExact = st.targets.find(
+        (t) => t.midi === reading.midi && !st.foundKeys.has(cellKey(t.stringNum, t.fret))
+      );
+      if (unfoundExact) {
+        this._handleFindFretClick(unfoundExact, { silent: true });
+        return;
+      }
+
+      if (reading.pc === st.targetPc) {
+        if (st.scope === 'all') {
+          const anyUnfound = st.targets.find(
+            (t) => !st.foundKeys.has(cellKey(t.stringNum, t.fret))
+          );
+          if (anyUnfound) {
+            this._handleFindFretClick(anyUnfound, { silent: true });
+          }
+        } else {
+          st.hint = `Heard ${formatNoteWithOctave(reading.midi, notation)} — play the octave on ${getStringInfo(st.targetStringNum).fullName}.`;
+          this._renderPanel();
+        }
+      } else {
+        st.hint = `Mic heard ${formatNoteWithOctave(reading.midi, notation)} — aim for ${formatNoteName(st.targetPc, notation)}.`;
+        this._renderPanel();
+      }
+      return;
+    }
+
+    if (this.subTab === 'intervals' && this.intervalState.mode === 'sprint') {
+      const st = this.intervalState;
+      if (!st.data || st.solved) return;
+      const exact = st.data.targets.find((t) => t.midi === reading.midi);
+      if (exact) {
+        this._solveIntervalHit(exact, { silent: true });
+      } else if (reading.pc === st.data.targetPc) {
+        st.hint = `Right pitch (${st.data.targetName}) — play it above the root on the neighboring string.`;
+        this._renderPanel();
+      } else {
+        st.hint = `Mic heard ${formatNoteWithOctave(reading.midi, notation)} — target ${st.data.targetName} (${st.data.spec.shortLabel}).`;
+        this._renderPanel();
+      }
+      return;
+    }
+
+    if (this.subTab === 'handsfree') {
+      const st = this.handsFreeState;
+      if (!st.revealed && st.targets.length > 0) {
+        const hit =
+          st.scope === 'single'
+            ? st.targets.some((t) => t.midi === reading.midi)
+            : reading.pc === st.targetPc;
+        if (hit) {
+          this._revealHandsFree();
+        }
+      }
+    }
+  }
+
   handleKeyDown(e) {
     if (e.target && ['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return false;
-
     const key = e.key.toLowerCase();
 
     if (this.subTab === 'identify') {
@@ -205,13 +301,28 @@ export class FretboardTrainer {
 
     if (this.subTab === 'find') {
       if (key === 'r') {
-        const sampleMidi = getMidiAt(this.findState.targets[0]?.stringNum || 3, this.findState.targets[0]?.fret || 0);
+        const sampleMidi = getMidiAt(
+          this.findState.targets[0]?.stringNum || 3,
+          this.findState.targets[0]?.fret || 0
+        );
         this.synth.playNote(sampleMidi);
         return true;
       }
       if (key === ' ' || key === 'enter') {
         e.preventDefault();
         this._nextFindPrompt();
+        return true;
+      }
+    }
+
+    if (this.subTab === 'intervals') {
+      if (key === 'r' && this.intervalState.data) {
+        this.synth.playNote(this.intervalState.data.rootMidi);
+        return true;
+      }
+      if (key === ' ' || key === 'enter') {
+        e.preventDefault();
+        this._nextIntervalPrompt();
         return true;
       }
     }
@@ -268,15 +379,25 @@ export class FretboardTrainer {
     }
   }
 
+  _getScopeSummaryText() {
+    const matchedPreset = STRING_PRESETS.find((p) => arraysEqual(this.filters.strings, p.strings));
+    const strText = matchedPreset
+      ? matchedPreset.label
+      : `Str ${[...this.filters.strings].sort((a, b) => b - a).join('·')}`;
+    const poolText = this.filters.notePool === 'natural' ? 'Naturals' : 'All 12';
+    return `${strText} · Frets ${this.filters.minFret}–${this.filters.maxFret} · ${poolText}`;
+  }
+
   _renderShell() {
     this.rootEl.innerHTML = `
       <div class="trainer-layout">
         <div class="subtab-bar">
           <div class="underline-tabs" role="tablist" aria-label="Fretboard training modes">
-            <button type="button" class="subtab-btn" data-subtab="identify" role="tab">1. Identify Note</button>
-            <button type="button" class="subtab-btn" data-subtab="find" role="tab">2. Find on Neck</button>
-            <button type="button" class="subtab-btn" data-subtab="handsfree" role="tab">3. Hands-Free Drill</button>
-            <button type="button" class="subtab-btn" data-subtab="explore" role="tab">4. Explore &amp; Heatmap</button>
+            <button type="button" class="subtab-btn" data-subtab="identify" role="tab">Identify</button>
+            <button type="button" class="subtab-btn" data-subtab="find" role="tab">Find</button>
+            <button type="button" class="subtab-btn" data-subtab="intervals" role="tab">Intervals</button>
+            <button type="button" class="subtab-btn" data-subtab="handsfree" role="tab">Hands-Free</button>
+            <button type="button" class="subtab-btn" data-subtab="explore" role="tab">Explore</button>
           </div>
           <div class="stats-strip" id="fb-stats-strip"></div>
         </div>
@@ -290,7 +411,14 @@ export class FretboardTrainer {
           <div class="stage-deck" id="fb-stage-deck"></div>
         </section>
 
-        <section class="console-strip filter-bar" aria-label="Fretboard practice filters">
+        <div class="customize-bar">
+          <span class="scope-summary" id="fb-scope-summary"></span>
+          <button type="button" class="btn-secondary btn-sm" id="fb-toggle-customize" aria-expanded="false">
+            Customize ▾
+          </button>
+        </div>
+
+        <section class="console-strip filter-bar hidden" id="fb-console" aria-label="Fretboard practice filters">
           <div class="filter-row">
             <div class="filter-group">
               <span class="filter-label">Strings</span>
@@ -332,12 +460,34 @@ export class FretboardTrainer {
       });
     });
 
+    this.rootEl.querySelector('#fb-toggle-customize').addEventListener('click', () => {
+      this.filtersOpen = !this.filtersOpen;
+      this._syncCustomizeVisibility();
+    });
+
+    this._syncCustomizeVisibility();
     this._renderFilterControls();
     this._renderStatsStrip();
   }
 
+  _syncCustomizeVisibility() {
+    const consoleEl = this.rootEl.querySelector('#fb-console');
+    const toggleBtn = this.rootEl.querySelector('#fb-toggle-customize');
+    const summaryEl = this.rootEl.querySelector('#fb-scope-summary');
+    if (consoleEl) consoleEl.classList.toggle('hidden', !this.filtersOpen);
+    if (toggleBtn) {
+      toggleBtn.textContent = this.filtersOpen ? 'Customize ▴' : 'Customize ▾';
+      toggleBtn.setAttribute('aria-expanded', String(this.filtersOpen));
+    }
+    if (summaryEl) {
+      summaryEl.textContent = this._getScopeSummaryText();
+    }
+  }
+
   _renderFilterControls() {
-    // String presets
+    const summaryEl = this.rootEl.querySelector('#fb-scope-summary');
+    if (summaryEl) summaryEl.textContent = this._getScopeSummaryText();
+
     const strPresetsEl = this.rootEl.querySelector('#fb-string-presets');
     strPresetsEl.innerHTML = STRING_PRESETS.map((p) => {
       const active = arraysEqual(this.filters.strings, p.strings);
@@ -354,7 +504,6 @@ export class FretboardTrainer {
       });
     });
 
-    // Individual string chips (6 -> 1)
     const chipsEl = this.rootEl.querySelector('#fb-string-chips');
     chipsEl.innerHTML = [...STRINGS]
       .sort((a, b) => b.num - a.num)
@@ -367,7 +516,7 @@ export class FretboardTrainer {
       btn.addEventListener('click', () => {
         const sNum = Number(btn.dataset.string);
         const exists = this.filters.strings.includes(sNum);
-        if (exists && this.filters.strings.length === 1) return; // keep at least 1 string
+        if (exists && this.filters.strings.length === 1) return;
         this.filters.strings = exists
           ? this.filters.strings.filter((x) => x !== sNum)
           : [...this.filters.strings, sNum].sort((a, b) => b - a);
@@ -375,7 +524,6 @@ export class FretboardTrainer {
       });
     });
 
-    // Fret presets + Min/Max dropdowns
     const fretPresetsEl = this.rootEl.querySelector('#fb-fret-presets');
     fretPresetsEl.innerHTML = FRET_PRESETS.map((p) => {
       const active = this.filters.minFret === p.min && this.filters.maxFret === p.max;
@@ -393,8 +541,14 @@ export class FretboardTrainer {
 
     const minSel = this.rootEl.querySelector('#fb-min-fret');
     const maxSel = this.rootEl.querySelector('#fb-max-fret');
-    minSel.innerHTML = Array.from({ length: 16 }, (_, f) => `<option value="${f}" ${f === this.filters.minFret ? 'selected' : ''}>${f}</option>`).join('');
-    maxSel.innerHTML = Array.from({ length: 16 }, (_, f) => `<option value="${f}" ${f === this.filters.maxFret ? 'selected' : ''}>${f}</option>`).join('');
+    minSel.innerHTML = Array.from(
+      { length: 16 },
+      (_, f) => `<option value="${f}" ${f === this.filters.minFret ? 'selected' : ''}>${f}</option>`
+    ).join('');
+    maxSel.innerHTML = Array.from(
+      { length: 16 },
+      (_, f) => `<option value="${f}" ${f === this.filters.maxFret ? 'selected' : ''}>${f}</option>`
+    ).join('');
 
     minSel.onchange = () => {
       const v = Number(minSel.value);
@@ -409,7 +563,6 @@ export class FretboardTrainer {
       this._onFiltersChanged();
     };
 
-    // Note pool
     const poolEl = this.rootEl.querySelector('#fb-note-pool');
     poolEl.innerHTML = [
       { id: 'natural', label: 'Natural Notes' },
@@ -427,7 +580,6 @@ export class FretboardTrainer {
       });
     });
 
-    // Toggles
     const togglesEl = this.rootEl.querySelector('#fb-toggles');
     togglesEl.innerHTML = `
       <label class="toggle-chip" title="Prioritize unpracticed and slower/missed frets">
@@ -503,6 +655,8 @@ export class FretboardTrainer {
       this._nextIdentifyPrompt();
     } else if (this.subTab === 'find') {
       this._nextFindPrompt();
+    } else if (this.subTab === 'intervals') {
+      this._nextIntervalPrompt();
     } else if (this.subTab === 'handsfree') {
       this._nextHandsFreePrompt();
     } else {
@@ -527,12 +681,12 @@ export class FretboardTrainer {
     };
     this._updateFretboard();
     this._renderPanel();
-    if (target) {
+    if (target && !this.micActive) {
       this.synth.playNote(target.midi);
     }
   }
 
-  _submitIdentifyAnswer(pc) {
+  _submitIdentifyAnswer(pc, { fromMic = false } = {}) {
     const st = this.identifyState;
     if (!st.target || st.answeredPc !== null) return;
 
@@ -551,8 +705,12 @@ export class FretboardTrainer {
       this.session.streak = 0;
     }
 
-    this.synth.playFeedback(isCorrect ? 'correct' : 'wrong');
-    this.synth.playNote(st.target.midi, { delay: 0.14 });
+    if (!fromMic) {
+      this.synth.playFeedback(isCorrect ? 'correct' : 'wrong');
+      this.synth.playNote(st.target.midi, { delay: 0.14 });
+    } else {
+      this.synth.playFeedback(isCorrect ? 'correct' : 'wrong');
+    }
 
     this._renderStatsStrip();
     this._updateFretboard();
@@ -600,16 +758,15 @@ export class FretboardTrainer {
     this._renderPanel();
   }
 
-  _handleFindFretClick(cell) {
+  _handleFindFretClick(cell, { silent = false } = {}) {
     const st = this.findState;
     if (st.completed || st.targets.length === 0) return;
 
-    // If single-string mode, clicking another string shouldn't be confused as valid target unless user clicks it
     const activeStringOk =
       st.scope === 'all' ? this.filters.strings.includes(cell.stringNum) : cell.stringNum === st.targetStringNum;
     const fretOk = cell.fret >= this.filters.minFret && cell.fret <= this.filters.maxFret;
 
-    this.synth.playNote(cell.midi);
+    if (!silent) this.synth.playNote(cell.midi);
 
     if (!activeStringOk || !fretOk) {
       st.hint =
@@ -649,7 +806,6 @@ export class FretboardTrainer {
       }
     } else {
       st.wrongKeys.add(key);
-      // Record miss against first unfound target on that string (or first target)
       const refTarget =
         st.targets.find((t) => t.stringNum === cell.stringNum && !st.foundKeys.has(cellKey(t.stringNum, t.fret))) ||
         st.targets[0];
@@ -666,7 +822,10 @@ export class FretboardTrainer {
           Math.abs(cur.fret - cell.fret) < Math.abs(best.fret - cell.fret) ? cur : best
         );
         const diff = nearest.fret - cell.fret;
-        const dir = diff > 0 ? `${diff} fret${diff > 1 ? 's' : ''} higher` : `${Math.abs(diff)} fret${Math.abs(diff) > 1 ? 's' : ''} lower`;
+        const dir =
+          diff > 0
+            ? `${diff} fret${diff > 1 ? 's' : ''} higher`
+            : `${Math.abs(diff)} fret${Math.abs(diff) > 1 ? 's' : ''} lower`;
         st.hint = `That's ${clickedName} — try ${dir} on this string.`;
       } else {
         st.hint = `That's ${clickedName}.`;
@@ -679,7 +838,121 @@ export class FretboardTrainer {
     this._renderPanel();
   }
 
-  // ---------------- SUB-TAB 3: HANDS-FREE ----------------
+  // ---------------- SUB-TAB 3: INTERVAL SPRINT ----------------
+
+  _nextIntervalPrompt() {
+    this._clearAllTimers();
+    const rootString = [6, 5, 4, 3][Math.floor(Math.random() * 4)];
+    const rootFret = 2 + Math.floor(Math.random() * 10); // frets 2..11
+    const spec = INTERVAL_SPECS[Math.floor(Math.random() * INTERVAL_SPECS.length)];
+    const data = solveIntervalTargets({
+      rootString,
+      rootFret,
+      intervalId: spec.id,
+      notation: this.settings.notation,
+    });
+
+    this.intervalState = {
+      ...this.intervalState,
+      data,
+      wrongCell: null,
+      solved: false,
+      hint: '',
+    };
+
+    this._updateFretboard();
+    this._renderPanel();
+    if (!this.micActive && data) {
+      this.synth.playNote(data.rootMidi);
+    }
+  }
+
+  _handleIntervalFretClick(cell) {
+    const st = this.intervalState;
+    if (st.mode === 'explore') {
+      if (cell.stringNum >= 3 && cell.fret <= 12) {
+        st.exploreRoot = { stringNum: cell.stringNum, fret: cell.fret };
+        this.synth.playNote(cell.midi);
+        this._updateFretboard();
+        this._renderPanel();
+      } else {
+        this.synth.playNote(cell.midi);
+        const rootMidi = getMidiAt(st.exploreRoot.stringNum, st.exploreRoot.fret);
+        if (cell.midi > rootMidi) {
+          this.synth.playNote(rootMidi);
+          this.synth.playNote(cell.midi, { delay: 0.18 });
+        }
+      }
+      return;
+    }
+
+    if (!st.data || st.solved) {
+      this.synth.playNote(cell.midi);
+      return;
+    }
+
+    const hit = st.data.targets.find((t) => t.stringNum === cell.stringNum && t.fret === cell.fret);
+    if (hit) {
+      this._solveIntervalHit(hit);
+      return;
+    }
+
+    this.synth.playNote(cell.midi);
+    this.synth.playFeedback('wrong');
+    st.wrongCell = cell;
+    this.session.attempts++;
+    this.session.streak = 0;
+
+    const semiDiff = cell.midi - st.data.rootMidi;
+    const expected = st.data.targets[0];
+    if (expected && cell.stringNum === expected.stringNum) {
+      const diff = expected.fret - cell.fret;
+      const dir =
+        diff > 0
+          ? `${diff} fret${diff > 1 ? 's' : ''} higher`
+          : `${Math.abs(diff)} fret${Math.abs(diff) > 1 ? 's' : ''} lower`;
+      st.hint = `That's ${formatNoteName(cell.pc, this.settings.notation)} (${semiDiff} st) — try ${dir} on String ${cell.stringNum}.`;
+    } else {
+      st.hint = `That's ${formatNoteName(cell.pc, this.settings.notation)} — look on String ${expected?.stringNum || st.data.rootString - 1}.`;
+    }
+
+    this._renderStatsStrip();
+    this._updateFretboard();
+    this._renderPanel();
+  }
+
+  _solveIntervalHit(hit, { silent = false } = {}) {
+    const st = this.intervalState;
+    if (!st.data || st.solved) return;
+    st.solved = true;
+    st.wrongCell = null;
+
+    this.session.attempts++;
+    this.session.correct++;
+    this.session.streak++;
+    this.session.bestStreak = Math.max(this.session.bestStreak, this.session.streak);
+
+    const warpNote = hit.crossesGBWarp ? ' (G→B string +1 fret shift!)' : '';
+    st.hint = `Correct! ${st.data.rootName} → ${hit.noteName} (${st.data.spec.shortLabel})${warpNote}`;
+
+    if (!silent) {
+      this.synth.playNote(st.data.rootMidi);
+      this.synth.playNote(hit.midi, { delay: 0.16 });
+    }
+    this.synth.playFeedback('correct');
+
+    this._renderStatsStrip();
+    this._updateFretboard();
+    this._renderPanel();
+
+    this._setTimeout(() => {
+      if (this.subTab === 'intervals' && this.intervalState.mode === 'sprint' && this.intervalState.solved) {
+        this._nextIntervalPrompt();
+      }
+    }, 1350);
+  }
+
+  // ---------------- SUB-TAB 4: HANDS-FREE ----------------
 
   _nextHandsFreePrompt() {
     const wasRunning = this.handsFreeState.running;
@@ -771,11 +1044,16 @@ export class FretboardTrainer {
     }
   }
 
-  // ---------------- SUB-TAB 4: EXPLORE ----------------
+  // ---------------- SUB-TAB 5: EXPLORE & CLICKS ----------------
 
   _onFretClick(cell) {
     if (this.subTab === 'find') {
       this._handleFindFretClick(cell);
+      return;
+    }
+
+    if (this.subTab === 'intervals') {
+      this._handleIntervalFretClick(cell);
       return;
     }
 
@@ -791,8 +1069,6 @@ export class FretboardTrainer {
       this.synth.playNote(cell.midi);
     }
   }
-
-  // ---------------- FRETBOARD & PANEL RENDER ----------------
 
   _getOctaveAnchorMarkers(pc, excludeList = []) {
     if (!this.filters.showOctaveAnchors) return [];
@@ -817,6 +1093,7 @@ export class FretboardTrainer {
     let activeStrings = [...this.filters.strings];
     let activeFretRange = [this.filters.minFret, this.filters.maxFret];
     let ghostMode = 'none';
+    let showHeatmap = this.filters.showHeatmap;
 
     if (this.subTab === 'identify') {
       const st = this.identifyState;
@@ -875,6 +1152,65 @@ export class FretboardTrainer {
       if (st.completed) {
         secondaryMarkers = this._getOctaveAnchorMarkers(st.targetPc, markers);
       }
+    } else if (this.subTab === 'intervals') {
+      activeStrings = [1, 2, 3, 4, 5, 6];
+      activeFretRange = [0, 15];
+      showHeatmap = false;
+      const st = this.intervalState;
+      if (st.mode === 'explore') {
+        const rootPos = st.exploreRoot;
+        const rootPc = getPitchClassAt(rootPos.stringNum, rootPos.fret);
+        markers.push({
+          stringNum: rootPos.stringNum,
+          fret: rootPos.fret,
+          role: 'root',
+          label: formatNoteName(rootPc, notation),
+          subLabel: 'R',
+        });
+        for (const intId of EXPLORE_INTERVAL_IDS) {
+          const solved = solveIntervalTargets({
+            rootString: rootPos.stringNum,
+            rootFret: rootPos.fret,
+            intervalId: intId,
+            notation,
+          });
+          for (const t of solved.targets) {
+            markers.push({
+              stringNum: t.stringNum,
+              fret: t.fret,
+              role: t.role,
+              label: t.noteName,
+              subLabel: t.degree,
+            });
+          }
+        }
+      } else if (st.data) {
+        markers.push({
+          stringNum: st.data.rootString,
+          fret: st.data.rootFret,
+          role: 'root',
+          label: st.data.rootName,
+          subLabel: 'R',
+        });
+        if (st.solved) {
+          for (const t of st.data.targets) {
+            markers.push({
+              stringNum: t.stringNum,
+              fret: t.fret,
+              role: 'correct',
+              label: t.noteName,
+              subLabel: t.degree,
+            });
+          }
+        } else if (st.wrongCell) {
+          markers.push({
+            stringNum: st.wrongCell.stringNum,
+            fret: st.wrongCell.fret,
+            role: 'wrong',
+            label: formatNoteName(st.wrongCell.pc, notation),
+          });
+        }
+      }
     } else if (this.subTab === 'handsfree') {
       const st = this.handsFreeState;
       if (st.scope === 'single') {
@@ -916,23 +1252,35 @@ export class FretboardTrainer {
       mutedStrings: [],
       markers,
       secondaryMarkers,
+      outlineMarkers: [],
+      windowRange: null,
       ghostMode,
-      showHeatmap: this.filters.showHeatmap,
+      showHeatmap,
       masteryData,
     });
 
     const legend = this.rootEl.querySelector('#fb-legend');
     if (legend) {
-      legend.innerHTML = `
-        <span class="legend-item"><span class="dot dot-root"></span>Active / Selected</span>
-        <span class="legend-item"><span class="dot dot-correct"></span>Correct</span>
-        <span class="legend-item"><span class="dot dot-anchor"></span>E / A Octave Anchor</span>
-        ${
-          this.filters.showHeatmap
-            ? `<span class="legend-item legend-heat"><span class="heat-swatch heat-weak"></span>Weak <span class="heat-swatch heat-mid"></span>Learning <span class="heat-swatch heat-strong"></span>Mastered</span>`
-            : ''
-        }
-      `;
+      if (this.subTab === 'intervals') {
+        legend.innerHTML = `
+          <span class="legend-item"><span class="dot dot-root"></span>Root (R)</span>
+          <span class="legend-item"><span class="dot dot-third"></span>3rds</span>
+          <span class="legend-item"><span class="dot dot-fifth"></span>4th / 5th</span>
+          <span class="legend-item"><span class="dot dot-seventh"></span>7ths</span>
+          <span class="legend-note">Notice +1 fret shift when crossing from String 3 (G) to String 2 (B)</span>
+        `;
+      } else {
+        legend.innerHTML = `
+          <span class="legend-item"><span class="dot dot-root"></span>Active / Selected</span>
+          <span class="legend-item"><span class="dot dot-correct"></span>Correct</span>
+          <span class="legend-item"><span class="dot dot-anchor"></span>E / A Octave Anchor</span>
+          ${
+            this.filters.showHeatmap
+              ? `<span class="legend-item legend-heat"><span class="heat-swatch heat-weak"></span>Weak <span class="heat-swatch heat-mid"></span>Learning <span class="heat-swatch heat-strong"></span>Mastered</span>`
+              : ''
+          }
+        `;
+      }
     }
   }
 
@@ -945,6 +1293,8 @@ export class FretboardTrainer {
       this._renderIdentifyPanel(headEl, deckEl);
     } else if (this.subTab === 'find') {
       this._renderFindPanel(headEl, deckEl);
+    } else if (this.subTab === 'intervals') {
+      this._renderIntervalsPanel(headEl, deckEl);
     } else if (this.subTab === 'handsfree') {
       this._renderHandsFreePanel(headEl, deckEl);
     } else {
@@ -958,7 +1308,7 @@ export class FretboardTrainer {
     const names = notation === 'sharps' ? SHARP_NAMES : FLAT_NAMES;
 
     if (!st.target) {
-      headEl.innerHTML = `<p class="empty-msg">No notes match your current filter combination. Try expanding the fret range or switching to All 12 Chromatic.</p>`;
+      headEl.innerHTML = `<p class="empty-msg">No notes match your current filter. Click Customize below to expand.</p>`;
       deckEl.innerHTML = '';
       return;
     }
@@ -970,11 +1320,9 @@ export class FretboardTrainer {
       minFret: 0,
       maxFret: 12,
     });
-    const anchorSummary = anchors
-      .map((a) => `Str ${a.stringNum} Fret ${a.fret}`)
-      .join(' & ');
+    const anchorSummary = anchors.map((a) => `Str ${a.stringNum} Fret ${a.fret}`).join(' & ');
 
-    let feedbackHtml = `<span class="prompt-sub">Identify the highlighted note on <strong>${stringLabel}, Fret ${st.target.fret}</strong>.</span>`;
+    let feedbackHtml = `<span class="prompt-sub">Identify the highlighted note on <strong>${stringLabel}, Fret ${st.target.fret}</strong>${this.micActive ? ' — or play it on your guitar' : ''}.</span>`;
     if (st.answeredPc !== null) {
       const answeredName = formatNoteName(st.answeredPc, notation);
       if (st.isCorrect) {
@@ -985,7 +1333,7 @@ export class FretboardTrainer {
           ${this.filters.showOctaveAnchors && anchorSummary ? `<span class="anchor-hint">Anchor: ${anchorSummary}</span>` : ''}`;
       }
     } else if (st.pendingAccidental !== 0) {
-      feedbackHtml = `<span class="accent-hint">Modifier active: <strong>${st.pendingAccidental === 1 ? '#' : 'b'}</strong> — press A–G (or Esc to cancel)</span>`;
+      feedbackHtml = `<span class="accent-hint">Modifier active: <strong>${st.pendingAccidental === 1 ? '#' : 'b'}</strong> — press A–G (or Esc)</span>`;
     }
 
     const accCells = ACCIDENTAL_ROW.map((item) => {
@@ -1022,7 +1370,7 @@ export class FretboardTrainer {
           <div class="note-pad-row note-pad-acc">${accCells}</div>
           <div class="note-pad-row note-pad-nat">${natCells}</div>
         </div>
-        <p class="kb-hint">Shortcuts: <code>A</code>–<code>G</code> (prefix <code>#</code> or <code>-</code>, or <code>Shift+Letter</code> for sharp) · <code>R</code> replay</p>
+        <p class="kb-hint">Shortcuts: <code>A</code>–<code>G</code> (prefix <code>#</code> / <code>-</code> or <code>Shift+Letter</code>) · <code>R</code> replay</p>
       </div>
     `;
 
@@ -1044,8 +1392,8 @@ export class FretboardTrainer {
       st.targets.length === 0
         ? 'No matching notes in current filter.'
         : st.scope === 'single'
-          ? `Click <strong>${noteName}</strong> on <strong>${strInfo.fullName}</strong> (${st.foundKeys.size}/${st.targets.length})`
-          : `Find all <strong>${noteName}</strong> positions across selected strings (${st.foundKeys.size}/${st.targets.length})`;
+          ? `Find <strong>${noteName}</strong> on <strong>${strInfo.fullName}</strong> (${st.foundKeys.size}/${st.targets.length})`
+          : `Find all <strong>${noteName}</strong> positions (${st.foundKeys.size}/${st.targets.length})`;
 
     headEl.innerHTML = `
       <div class="panel-header">
@@ -1054,17 +1402,17 @@ export class FretboardTrainer {
           <div>
             <h2 class="panel-title">${promptText}</h2>
             <p class="panel-desc">
-              ${enharmonic !== noteName ? `<span class="muted-pill">Enharmonic: ${enharmonic}</span> ` : ''}
-              <span class="${st.completed ? 'feedback-ok' : ''}">${st.hint || 'Click frets directly on the neck below.'}</span>
+              ${enharmonic !== noteName ? `<span class="muted-pill">${enharmonic}</span> ` : ''}
+              <span class="${st.completed ? 'feedback-ok' : ''}">${st.hint || (this.micActive ? 'Click frets or play the exact octave on your guitar.' : 'Click frets directly on the neck below.')}</span>
             </p>
           </div>
         </div>
         <div class="panel-actions">
           <div class="pill-group" id="find-scope-group">
             <button type="button" class="pill-btn ${st.scope === 'single' ? 'is-active' : ''}" data-scope="single">Single String</button>
-            <button type="button" class="pill-btn ${st.scope === 'all' ? 'is-active' : ''}" data-scope="all">All Selected Strings</button>
+            <button type="button" class="pill-btn ${st.scope === 'all' ? 'is-active' : ''}" data-scope="all">All Selected</button>
           </div>
-          <button type="button" class="btn-secondary" id="find-hear-btn">Hear Pitch (R)</button>
+          <button type="button" class="btn-secondary" id="find-hear-btn">Hear (R)</button>
           <button type="button" class="btn-primary" id="find-next-btn">Next →</button>
         </div>
       </div>
@@ -1072,7 +1420,7 @@ export class FretboardTrainer {
 
     deckEl.innerHTML = `
       <div class="deck-quiet-note">
-        <span>Tip: Green markers confirm hits; red markers show the note you clicked and how many frets higher or lower to reach the target.</span>
+        <span>Green marks hits; red gives fret distance hints on the same string.</span>
       </div>
     `;
 
@@ -1089,14 +1437,92 @@ export class FretboardTrainer {
     headEl.querySelector('#find-next-btn').onclick = () => this._nextFindPrompt();
   }
 
+  _renderIntervalsPanel(headEl, deckEl) {
+    const st = this.intervalState;
+    const notation = this.settings.notation;
+
+    if (st.mode === 'explore') {
+      const rootInfo = getStringInfo(st.exploreRoot.stringNum);
+      const rootMidi = getMidiAt(st.exploreRoot.stringNum, st.exploreRoot.fret);
+      const rootName = formatNoteWithOctave(rootMidi, notation);
+      headEl.innerHTML = `
+        <div class="panel-header">
+          <div>
+            <h2 class="panel-title">Interval Geometry around <strong>${rootName}</strong> (${rootInfo.label}, Fret ${st.exploreRoot.fret})</h2>
+            <p class="panel-desc">Click any fret on strings 6–3 to move the Root, or click an interval dot to hear the dyad.</p>
+          </div>
+          <div class="panel-actions">
+            <div class="pill-group" id="int-mode-group">
+              <button type="button" class="pill-btn" data-mode="sprint">Sprint Quiz</button>
+              <button type="button" class="pill-btn is-active" data-mode="explore">Explore Shapes</button>
+            </div>
+          </div>
+        </div>
+      `;
+      deckEl.innerHTML = `
+        <div class="deck-quiet-note">
+          <span>Memorizing these 1- and 2-string jumps lets you locate any 3rd, 5th, 7th, or octave instantly without counting frets.</span>
+        </div>
+      `;
+    } else if (st.data) {
+      const d = st.data;
+      const rootStrLabel = getStringInfo(d.rootString).label;
+      const targetStr = d.targets[0]?.stringNum || d.rootString - 1;
+      const strJump = d.rootString - targetStr;
+      const strDesc =
+        strJump === 1
+          ? `String ${targetStr} (next string up)`
+          : strJump === 2
+            ? `String ${targetStr} (two strings up)`
+            : `String ${targetStr}`;
+
+      headEl.innerHTML = `
+        <div class="panel-header">
+          <div class="find-prompt-wrap">
+            <div class="big-target-chip">${d.spec.shortLabel}</div>
+            <div>
+              <h2 class="panel-title">Find <strong>${d.spec.label}</strong> above <strong>${d.rootName}</strong> (Str ${rootStrLabel}, Fret ${d.rootFret})</h2>
+              <p class="panel-desc">
+                <span class="${st.solved ? 'feedback-ok' : st.wrongCell ? 'feedback-err' : ''}">
+                  ${st.hint || (this.micActive ? `Click the target fret on ${strDesc} or play it on your guitar.` : `Click the target fret on ${strDesc}.`)}
+                </span>
+              </p>
+            </div>
+          </div>
+          <div class="panel-actions">
+            <div class="pill-group" id="int-mode-group">
+              <button type="button" class="pill-btn is-active" data-mode="sprint">Sprint Quiz</button>
+              <button type="button" class="pill-btn" data-mode="explore">Explore Shapes</button>
+            </div>
+            <button type="button" class="btn-secondary" id="int-hear-btn">Hear Root (R)</button>
+            <button type="button" class="btn-primary" id="int-next-btn">Next →</button>
+          </div>
+        </div>
+      `;
+      deckEl.innerHTML = `
+        <div class="deck-quiet-note">
+          <span>Target lives on String ${targetStr} within a comfortable 4-fret reach of the root.</span>
+        </div>
+      `;
+      headEl.querySelector('#int-hear-btn').onclick = () => this.synth.playNote(d.rootMidi);
+      headEl.querySelector('#int-next-btn').onclick = () => this._nextIntervalPrompt();
+    }
+
+    headEl.querySelectorAll('#int-mode-group button').forEach((btn) => {
+      btn.onclick = () => {
+        st.mode = btn.dataset.mode;
+        this._updateFretboard();
+        this._renderPanel();
+      };
+    });
+  }
+
   _renderHandsFreePanel(headEl, deckEl) {
     const st = this.handsFreeState;
     const notation = this.settings.notation;
     const noteName = formatNoteName(st.targetPc, notation);
     const strLabel =
-      st.scope === 'single'
-        ? getStringInfo(st.targetStringNum).fullName
-        : 'All Selected Strings';
+      st.scope === 'single' ? getStringInfo(st.targetStringNum).fullName : 'All Selected Strings';
 
     const timerOptions = [
       { v: 2, label: '2s' },
@@ -1104,7 +1530,7 @@ export class FretboardTrainer {
       { v: 5, label: '5s' },
       { v: 8, label: '8s' },
       { v: 10, label: '10s' },
-      { v: 0, label: 'Manual (Space)' },
+      { v: 0, label: 'Manual' },
     ];
 
     headEl.innerHTML = `
@@ -1122,7 +1548,7 @@ export class FretboardTrainer {
               st.revealed
                 ? `Revealed (${st.targets.map((t) => `Str ${t.stringNum}: Fr ${t.fret}`).join(' · ')})`
                 : st.intervalSec === 0
-                  ? 'Manual pace — press Space to reveal'
+                  ? 'Manual — Space to reveal'
                   : st.running
                     ? `Revealing in ${st.secondsLeft}s…`
                     : `Paused (${st.intervalSec}s per card)`
@@ -1147,7 +1573,7 @@ export class FretboardTrainer {
           <span class="filter-label">Scope</span>
           <div class="pill-group" id="hf-scope">
             <button type="button" class="pill-btn ${st.scope === 'single' ? 'is-active' : ''}" data-scope="single">Single String</button>
-            <button type="button" class="pill-btn ${st.scope === 'all' ? 'is-active' : ''}" data-scope="all">All Selected Strings</button>
+            <button type="button" class="pill-btn ${st.scope === 'all' ? 'is-active' : ''}" data-scope="all">All Selected</button>
           </div>
         </div>
 
@@ -1165,7 +1591,7 @@ export class FretboardTrainer {
 
         <label class="toggle-chip">
           <input type="checkbox" id="hf-metronome" ${st.metronome ? 'checked' : ''} />
-          <span>Metronome Click</span>
+          <span>Metronome</span>
         </label>
       </div>
     `;
@@ -1202,7 +1628,7 @@ export class FretboardTrainer {
     const notation = this.settings.notation;
     const summary = getSummaryStats(96);
 
-    let selectedHtml = `<span class="prompt-sub">Click any fret on the neck to hear its pitch and highlight every octave across all 6 strings.</span>`;
+    let selectedHtml = `<span class="prompt-sub">Click any fret to hear it and light up every octave across all 6 strings.</span>`;
     if (sel) {
       const info = getStringInfo(sel.stringNum);
       const octaves = getAllPositionsForPitchClass(sel.pc, {
@@ -1229,9 +1655,9 @@ export class FretboardTrainer {
         </div>
         <div class="panel-actions">
           <div class="pill-group" id="exp-ghost-group">
-            <button type="button" class="pill-btn ${this.exploreState.ghostMode === 'none' ? 'is-active' : ''}" data-ghost="none">Clean Neck</button>
-            <button type="button" class="pill-btn ${this.exploreState.ghostMode === 'natural' ? 'is-active' : ''}" data-ghost="natural">Show Natural Notes</button>
-            <button type="button" class="pill-btn ${this.exploreState.ghostMode === 'all' ? 'is-active' : ''}" data-ghost="all">Show All Notes</button>
+            <button type="button" class="pill-btn ${this.exploreState.ghostMode === 'none' ? 'is-active' : ''}" data-ghost="none">Clean</button>
+            <button type="button" class="pill-btn ${this.exploreState.ghostMode === 'natural' ? 'is-active' : ''}" data-ghost="natural">Naturals</button>
+            <button type="button" class="pill-btn ${this.exploreState.ghostMode === 'all' ? 'is-active' : ''}" data-ghost="all">All Notes</button>
           </div>
         </div>
       </div>
@@ -1239,7 +1665,7 @@ export class FretboardTrainer {
 
     deckEl.innerHTML = `
       <div class="explore-footer">
-        <span>Practiced cells: <strong>${summary.practicedCells}/${summary.totalCells}</strong> · Mastered: <strong>${summary.masteredCells}</strong>${summary.accuracyPct !== null ? ` · Overall accuracy: <strong>${summary.accuracyPct}%</strong>` : ''}</span>
+        <span>Practiced: <strong>${summary.practicedCells}/${summary.totalCells}</strong> · Mastered: <strong>${summary.masteredCells}</strong>${summary.accuracyPct !== null ? ` · Overall accuracy: <strong>${summary.accuracyPct}%</strong>` : ''}</span>
         <button type="button" class="btn-ghost btn-xs" id="exp-clear-selection">Clear Highlight</button>
       </div>
     `;

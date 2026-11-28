@@ -10,6 +10,7 @@ const DEFAULT_SETTINGS = {
   notation: 'flats',
   muted: false,
   tone: 'jazz',
+  savedCharts: [],
   fretboardFilters: {
     strings: [4, 3, 2],
     minFret: 0,

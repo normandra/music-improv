@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>FretLab — Guitar Fretboard &amp; Chord Inversion Studio</title>
+    <title>FretLab — Guitar Study Bench</title>
     <meta
       name="description"
-      content="Interactive guitar fretboard note trainer and chord voicing &amp; inversion lab with Web Audio playback and jazz voice-leading."
+      content="Interactive guitar fretboard trainer, chord &amp; inversion lab, pentatonic target mapper, guide-tone lines, and jazz backing track."
     />
     <link
       rel="icon"
@@ -48,45 +48,66 @@
 
         <nav class="primary-nav" role="tablist" aria-label="Primary Studio Modes">
           <button type="button" class="nav-tab is-active" data-mode="fretboard" role="tab">
-            Fretboard Notes
+            Fretboard
           </button>
           <button type="button" class="nav-tab" data-mode="chords" role="tab">
-            Chords &amp; Inversions
+            Chords
+          </button>
+          <button type="button" class="nav-tab" data-mode="improv" role="tab">
+            Improv
           </button>
         </nav>
 
         <div class="topbar-controls">
           <button
             type="button"
-            class="tool-btn"
-            id="btn-notation"
-            title="Toggle between Jazz Flats (Bb Eb Ab) and Sharps (C# F# G#)"
+            class="tool-btn mic-btn"
+            id="btn-mic"
+            aria-pressed="false"
+            title="Toggle real-guitar live microphone input"
           >
-            Flats (♭)
+            <span class="mic-dot" aria-hidden="true"></span>
+            <span id="mic-btn-label">Mic</span>
           </button>
-          <button
-            type="button"
-            class="tool-btn"
-            id="btn-tone"
-            title="Switch guitar synth tone between Clean Jazz and Bright Acoustic"
-          >
-            Tone: Jazz
-          </button>
-          <button type="button" class="tool-btn" id="btn-mute" title="Mute or unmute guitar audio">
-            Audio: On
-          </button>
-          <button
-            type="button"
-            class="tool-btn tool-btn-icon"
-            id="btn-help"
-            aria-label="Keyboard shortcuts"
-            title="Keyboard shortcuts (?)"
-          >
-            ?
-          </button>
+
+          <div class="popover-anchor">
+            <button
+              type="button"
+              class="tool-btn tool-btn-icon"
+              id="btn-settings"
+              aria-expanded="false"
+              aria-haspopup="true"
+              aria-label="Audio &amp; notation settings"
+              title="Settings &amp; Shortcuts"
+            >
+              ⚙
+            </button>
+
+            <div class="popover-menu hidden" id="settings-popover" role="menu">
+              <div class="popover-row">
+                <span class="popover-label">Notation</span>
+                <button type="button" class="pill-btn btn-xs" id="btn-notation">Flats (♭)</button>
+              </div>
+              <div class="popover-row">
+                <span class="popover-label">Guitar Tone</span>
+                <button type="button" class="pill-btn btn-xs" id="btn-tone">Jazz</button>
+              </div>
+              <div class="popover-row">
+                <span class="popover-label">Synth Audio</span>
+                <button type="button" class="pill-btn btn-xs" id="btn-mute">On</button>
+              </div>
+              <div class="popover-divider"></div>
+              <button type="button" class="popover-action-btn" id="btn-help">
+                <span>Keyboard Shortcuts</span>
+                <kbd>?</kbd>
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </header>
+
+    <div id="mic-status-bar" class="mic-status-bar hidden" role="status" aria-live="polite"></div>
 
     <main id="app" class="app-main"></main>
 
@@ -106,22 +127,22 @@
           <div class="shortcut-group">
             <h3>Global</h3>
             <div class="shortcut-row"><span>Toggle Shortcuts</span><span class="shortcut-keys"><kbd>?</kbd></span></div>
-            <div class="shortcut-row"><span>Close Modal / Cancel Modifier</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
+            <div class="shortcut-row"><span>Close Popover / Modal</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
           </div>
           <div class="shortcut-group">
-            <h3>Fretboard Notes</h3>
+            <h3>Fretboard</h3>
             <div class="shortcut-row"><span>Identify Note (Natural)</span><span class="shortcut-keys"><kbd>A</kbd>–<kbd>G</kbd></span></div>
             <div class="shortcut-row"><span>Sharp / Flat Prefix (or Shift+Letter)</span><span class="shortcut-keys"><kbd>#</kbd> / <kbd>-</kbd></span></div>
-            <div class="shortcut-row"><span>Hear Note / Reveal Hands-Free</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
-            <div class="shortcut-row"><span>Next / Play-Pause Hands-Free</span><span class="shortcut-keys"><kbd>Space</kbd> / <kbd>Enter</kbd></span></div>
+            <div class="shortcut-row"><span>Hear Reference / Reveal</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
+            <div class="shortcut-row"><span>Next / Play-Pause Drill</span><span class="shortcut-keys"><kbd>Space</kbd> / <kbd>Enter</kbd></span></div>
           </div>
           <div class="shortcut-group">
-            <h3>Chords &amp; Inversions</h3>
-            <div class="shortcut-row"><span>Strum Chord / Play-Pause Changes</span><span class="shortcut-keys"><kbd>Space</kbd></span></div>
-            <div class="shortcut-row"><span>Arpeggiate Chord (Explore)</span><span class="shortcut-keys"><kbd>A</kbd></span></div>
-            <div class="shortcut-row"><span>Prev / Next Inversion or Change</span><span class="shortcut-keys"><kbd>←</kbd> / <kbd>→</kbd></span></div>
+            <h3>Chords &amp; Improv</h3>
+            <div class="shortcut-row"><span>Strum / Play-Pause Loop</span><span class="shortcut-keys"><kbd>Space</kbd></span></div>
+            <div class="shortcut-row"><span>Arpeggiate (Explore)</span><span class="shortcut-keys"><kbd>A</kbd></span></div>
+            <div class="shortcut-row"><span>Prev / Next Inversion or Chord</span><span class="shortcut-keys"><kbd>←</kbd> / <kbd>→</kbd></span></div>
             <div class="shortcut-row"><span>Check / Next Drill</span><span class="shortcut-keys"><kbd>Enter</kbd></span></div>
-            <div class="shortcut-row"><span>Reveal Voicing</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
+            <div class="shortcut-row"><span>Reveal Shape</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
           </div>
         </div>
       </div>

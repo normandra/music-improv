@@ -15,8 +15,26 @@ import {
   findNearestVoicing,
   mapQualityForFamily,
   solvePrimaryVoicing,
+  solveProgressionInWindow,
   solveVoicingPositions,
+  solveVoicingsInWindow,
 } from '../src/theory/chords.js';
+
+import {
+  INTERVAL_SPECS,
+  analyzePentatonicChordOverlay,
+  getPentatonicPositions,
+  solveGuideToneLines,
+  solveIntervalTargets,
+} from '../src/theory/scales.js';
+
+import {
+  CHART_PRESETS,
+  parseChordChart,
+  parseChordSymbol,
+} from '../src/theory/chartParser.js';
+
+import { detectPitchYin } from '../src/audio/micPitch.js';
 
 let passed = 0;
 let failed = 0;
@@ -237,6 +255,137 @@ for (const [progId, prog] of Object.entries(PROGRESSIONS)) {
     }
   }
 }
+
+// 6. Pentatonic boxes (12 keys x minor/major x 5 boxes)
+for (const mode of ['minor', 'major']) {
+  for (let keyPc = 0; keyPc < 12; keyPc++) {
+    for (let boxIdx = 1; boxIdx <= 5; boxIdx++) {
+      const pent = getPentatonicPositions({ keyPc, mode, boxIdx, maxFret: 15 });
+      assertEqual(
+        pent.positions.length,
+        12,
+        `Pentatonic ${mode} key ${keyPc} box ${boxIdx} yields 12 notes (2/string)`
+      );
+      assert(
+        pent.windowRange[0] >= 0 && pent.windowRange[1] <= 15,
+        `Pentatonic box ${boxIdx} fits in 0..15`
+      );
+    }
+  }
+}
+
+// 7. Pentatonic + chord tone overlay (G7 over A minor pentatonic highlights B & F outside)
+const g7Overlay = analyzePentatonicChordOverlay({
+  keyPc: 9,
+  mode: 'minor',
+  boxIdx: 1,
+  chordRootPc: 7,
+  chordQualityId: 'dom7',
+  notation: 'flats',
+});
+const outsideDegrees = g7Overlay.outsideSpecs.map((s) => s.degree).sort();
+assertEqual(outsideDegrees, ['3', 'b7'], 'G7 outside A minor pentatonic = 3 (B) and b7 (F)');
+
+// 8. Guide-tone lines across ii-V-I and Autumn Leaves on 4-3 and 3-2
+for (const pair of ['4-3', '3-2']) {
+  const iiVI = PROGRESSIONS['ii-V-I-maj'].getChords(0);
+  const lines = solveGuideToneLines({ chords: iiVI, stringPair: pair, notation: 'flats' });
+  assertEqual(lines.length, 3, `Guide-tone ii-V-I solved 3 chords on ${pair}`);
+  for (let i = 1; i < lines.length; i++) {
+    const avgD =
+      lines[i].movements.reduce((s, m) => s + Math.abs(m.delta), 0) / lines[i].movements.length;
+    assert(avgD <= 1.2, `Guide-tone voice-leading delta <= 1.2 on ${pair} (got ${avgD})`);
+  }
+
+  const autumn = PROGRESSIONS['autumn-leaves'].getChords();
+  const autLines = solveGuideToneLines({ chords: autumn, stringPair: pair, notation: 'flats' });
+  assertEqual(autLines.length, 7, `Guide-tone Autumn Leaves solved 7 chords on ${pair}`);
+}
+
+// 9. Cross-string interval sprint targets (strings 6..3, frets 2..11, all 8 intervals)
+for (const rootString of [6, 5, 4, 3]) {
+  for (let rootFret = 2; rootFret <= 11; rootFret++) {
+    for (const spec of INTERVAL_SPECS) {
+      const res = solveIntervalTargets({ rootString, rootFret, intervalId: spec.id });
+      assert(
+        res.targets.length >= 1,
+        `Interval ${spec.id} from str ${rootString} fr ${rootFret} has target`
+      );
+      for (const t of res.targets) {
+        assertEqual(
+          t.midi - res.rootMidi,
+          spec.semitones,
+          `Interval ${spec.id} semitone match`
+        );
+        assertEqual(
+          t.crossesGBWarp,
+          rootString >= 3 && t.stringNum <= 2,
+          `G->B warp flag accurate`
+        );
+      }
+    }
+  }
+}
+
+// 10. Position-lock window solver
+const iiVIWindow = solveProgressionInWindow({
+  chords: PROGRESSIONS['ii-V-I-maj'].getChords(0),
+  familyId: 'triads',
+  minFret: 5,
+  maxFret: 8,
+});
+assertEqual(iiVIWindow.length, 3, 'Position-lock triads solved ii-V-I in frets 5-8');
+const drop2Window = solveVoicingsInWindow({
+  familyId: 'drop2',
+  qualityId: 'maj7',
+  rootPc: 5,
+  minFret: 7,
+  maxFret: 10,
+});
+assert(drop2Window.length >= 1, 'Fmaj7 Drop 2 fits near frets 7-10');
+
+// 11. Chord chart parser & presets
+assertEqual(parseChordSymbol('Dm7')?.qualityId, 'min7', 'Parse Dm7');
+assertEqual(parseChordSymbol('G7b9')?.qualityId, 'dom7', 'Parse G7b9');
+assertEqual(parseChordSymbol('BbΔ7')?.rootPc, 10, 'Parse BbΔ7 root');
+assertEqual(parseChordSymbol('BbΔ7')?.qualityId, 'maj7', 'Parse BbΔ7 quality');
+assertEqual(parseChordSymbol('F#m7b5')?.rootPc, 6, 'Parse F#m7b5 root');
+assertEqual(parseChordSymbol('Aø7')?.qualityId, 'min7b5', 'Parse Aø7');
+assertEqual(parseChordSymbol('B°7')?.qualityId, 'dim7', 'Parse B°7');
+assertEqual(parseChordSymbol('invalid_xyz'), null, 'Reject invalid chord symbol');
+
+const repeatedChart = parseChordChart('| Cm7 | % | Fm7 | G7b9 |');
+assertEqual(repeatedChart.chords.length, 4, 'Chart % repeat works');
+assertEqual(repeatedChart.errors.length, 0, 'Chart has 0 parse errors');
+
+for (const preset of CHART_PRESETS) {
+  const res = parseChordChart(preset.chart);
+  assert(res.chords.length >= 4 && res.errors.length === 0, `Preset ${preset.id} parses cleanly`);
+}
+
+// 12. YIN pitch detector on synthetic guitar sine waves (E2..E5)
+const guitarTestPitches = [
+  { midi: 40, freq: 82.41 },
+  { midi: 45, freq: 110.0 },
+  { midi: 50, freq: 146.83 },
+  { midi: 55, freq: 196.0 },
+  { midi: 59, freq: 246.94 },
+  { midi: 64, freq: 329.63 },
+  { midi: 69, freq: 440.0 },
+  { midi: 76, freq: 659.25 },
+];
+const sr = 44100;
+for (const tp of guitarTestPitches) {
+  const buf = new Float32Array(4096);
+  for (let i = 0; i < buf.length; i++) {
+    buf[i] = 0.4 * Math.sin((2 * Math.PI * tp.freq * i) / sr);
+  }
+  const detected = detectPitchYin(buf, sr);
+  assert(detected !== null, `YIN detects ${tp.freq} Hz`);
+  assertEqual(detected.midi, tp.midi, `YIN MIDI matches ${tp.midi}`);
+  assert(Math.abs(detected.cents) <= 15, `YIN cents within ±15 (got ${detected.cents})`);
+}
+assertEqual(detectPitchYin(new Float32Array(4096), sr), null, 'YIN ignores silence');
 
 print(
   `THEORY TESTS PASSED: ${passed} assertions across ${totalVoicingCombos} voicing combos. Over-15 fallbacks: ${over15Reports.length}`

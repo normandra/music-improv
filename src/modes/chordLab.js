@@ -1,14 +1,13 @@
 /**
  * Mode 2: Chord Shapes & Inversions Lab
- * Sub-mode A: Explore & Voice-Lead (Triads, Drop 2, Drop 3, Shell, CAGED)
- * Sub-mode B: Practice & Drill (Build Voicing, Identify Shape, Hands-Free Changes)
+ * Sub-tabs: Explore (decluttered dropdowns + Options popover), Practice (Build/Identify/Changes + Customize drawer),
+ * and Position Lock (stay inside one 4-fret box over a progression).
  */
 
 import {
   JAZZ_KEYS,
   formatNoteName,
   formatNoteWithOctave,
-  getKeySpec,
   getMidiAt,
   getPitchClassAt,
   getStringInfo,
@@ -22,12 +21,20 @@ import {
   getStringSet,
   mapQualityForFamily,
   solveAllInversions,
+  solveProgressionInWindow,
   solveVoicingPositions,
 } from '../theory/chords.js';
 import { FretboardView } from '../components/fretboard.js';
 
 const FAMILY_ORDER = ['triads', 'drop2', 'drop3', 'shell', 'caged'];
 const DRILL_FAMILIES = ['triads', 'drop2', 'drop3', 'shell'];
+const WINDOW_PRESETS = [
+  { id: '1-4', label: 'Frets 1–4', min: 1, max: 4 },
+  { id: '4-7', label: 'Frets 4–7', min: 4, max: 7 },
+  { id: '5-8', label: 'Frets 5–8', min: 5, max: 8 },
+  { id: '7-10', label: 'Frets 7–10', min: 7, max: 10 },
+  { id: '9-12', label: 'Frets 9–12', min: 9, max: 12 },
+];
 
 export class ChordLab {
   constructor(rootEl, { synth, settings, session }) {
@@ -36,10 +43,10 @@ export class ChordLab {
     this.settings = settings;
     this.drillSession = session || { sessionCorrect: 0, sessionAttempts: 0 };
 
-    this.subMode = 'explore'; // 'explore' | 'drill'
+    this.subMode = 'explore'; // 'explore' | 'drill' | 'position'
 
     this.explore = {
-      rootPc: 0, // C
+      rootPc: 0,
       familyId: 'drop2',
       qualityId: 'maj7',
       stringSetId: '4-3-2-1',
@@ -48,15 +55,16 @@ export class ChordLab {
       labelMode: 'both', // 'both' | 'degrees' | 'notes'
       neckMap: false,
       cycling: false,
+      optionsOpen: false,
     };
 
     this.drill = {
       kind: 'build', // 'build' | 'identify' | 'changes'
-      // Shared drill scope for Build & Identify
+      customizeOpen: false,
       families: ['triads', 'drop2'],
       buildState: {
-        prompt: null, // { familyId, qualityId, rootPc, stringSetId, inversionIdx, targetStrings, validPositions }
-        placements: new Map(), // stringNum -> fret
+        prompt: null,
+        placements: new Map(),
         checked: false,
         isCorrect: false,
         revealed: false,
@@ -87,20 +95,40 @@ export class ChordLab {
         revealed: true,
         secondsLeft: 5,
         stepIndex: 0,
-        sequence: [], // array of { chord, voicing, movements }
+        sequence: [],
       },
+    };
+
+    this.positionState = {
+      windowId: '5-8',
+      progressionId: 'ii-V-I-maj',
+      keyPc: 0,
+      familyId: 'triads',
+      hideUntilReveal: false,
+      revealed: true,
+      stepIndex: 0,
+      sequence: [],
     };
 
     this._timers = new Set();
     this._intervals = new Set();
-    this.fretboard = null;
+    this._docClickHandler = () => {
+      if (this.explore.optionsOpen) {
+        this.explore.optionsOpen = false;
+        const pop = this.rootEl.querySelector('#cl-options-popover');
+        if (pop) pop.classList.add('hidden');
+      }
+    };
+    document.addEventListener('click', this._docClickHandler);
 
+    this.fretboard = null;
     this._renderShell();
     this._refreshAll();
   }
 
   destroy() {
     this._clearAllTimers();
+    document.removeEventListener('click', this._docClickHandler);
     this.rootEl.replaceChildren();
   }
 
@@ -132,6 +160,8 @@ export class ChordLab {
     this.settings = { ...this.settings, notation };
     if (this.subMode === 'drill' && this.drill.kind === 'changes') {
       this._rebuildChangesSequence(true);
+    } else if (this.subMode === 'position') {
+      this._rebuildPositionSequence(true);
     }
     this._refreshAll();
   }
@@ -168,6 +198,30 @@ export class ChordLab {
         this._refreshAll();
         const nextV = this._getCurrentExploreVoicing();
         if (nextV) this.synth.strumChord(nextV.notes);
+        return true;
+      }
+    }
+
+    if (this.subMode === 'position') {
+      const ps = this.positionState;
+      const item = ps.sequence[ps.stepIndex];
+      if (key === ' ') {
+        e.preventDefault();
+        if (item) this.synth.strumChord(item.voicing.notes);
+        return true;
+      }
+      if (key === 'r') {
+        ps.revealed = true;
+        if (item) this.synth.strumChord(item.voicing.notes);
+        this._refreshAll();
+        return true;
+      }
+      if (key === 'arrowright' || key === 'enter') {
+        this._stepPositionLock(1);
+        return true;
+      }
+      if (key === 'arrowleft') {
+        this._stepPositionLock(-1);
         return true;
       }
     }
@@ -247,8 +301,9 @@ export class ChordLab {
       <div class="chordlab-layout">
         <div class="subtab-bar chord-submode-bar">
           <div class="underline-tabs" id="cl-submode-tabs" role="tablist" aria-label="Chord Lab modes">
-            <button type="button" class="subtab-btn" data-submode="explore" role="tab">Explore &amp; Voice-Lead</button>
-            <button type="button" class="subtab-btn" data-submode="drill" role="tab">Practice &amp; Drill</button>
+            <button type="button" class="subtab-btn" data-submode="explore" role="tab">Explore</button>
+            <button type="button" class="subtab-btn" data-submode="drill" role="tab">Practice</button>
+            <button type="button" class="subtab-btn" data-submode="position" role="tab">Position Lock</button>
           </div>
           <div class="chordlab-right-tools" id="cl-top-tools"></div>
         </div>
@@ -263,6 +318,13 @@ export class ChordLab {
           </div>
           <div class="stage-deck" id="cl-stage-deck"></div>
         </section>
+
+        <div class="customize-bar hidden" id="cl-customize-bar">
+          <span class="scope-summary" id="cl-scope-summary"></span>
+          <button type="button" class="btn-secondary btn-sm" id="cl-toggle-customize" aria-expanded="false">
+            Customize ▾
+          </button>
+        </div>
 
         <section class="console-strip filter-bar hidden" id="cl-controls-card"></section>
       </div>
@@ -280,11 +342,48 @@ export class ChordLab {
           this.subMode = next;
           if (this.subMode === 'drill') {
             this._ensureDrillInitialized();
+          } else if (this.subMode === 'position' && this.positionState.sequence.length === 0) {
+            this._rebuildPositionSequence(false);
           }
           this._refreshAll();
         }
       });
     });
+
+    this.rootEl.querySelector('#cl-toggle-customize').addEventListener('click', () => {
+      this.drill.customizeOpen = !this.drill.customizeOpen;
+      this._syncDrillCustomize();
+    });
+  }
+
+  _syncDrillCustomize() {
+    const bar = this.rootEl.querySelector('#cl-customize-bar');
+    const card = this.rootEl.querySelector('#cl-controls-card');
+    const btn = this.rootEl.querySelector('#cl-toggle-customize');
+    const sum = this.rootEl.querySelector('#cl-scope-summary');
+
+    if (this.subMode !== 'drill') {
+      bar.classList.add('hidden');
+      card.classList.add('hidden');
+      return;
+    }
+
+    bar.classList.remove('hidden');
+    card.classList.toggle('hidden', !this.drill.customizeOpen);
+    btn.textContent = this.drill.customizeOpen ? 'Customize ▴' : 'Customize ▾';
+    btn.setAttribute('aria-expanded', String(this.drill.customizeOpen));
+
+    if (this.drill.kind === 'changes') {
+      const cs = this.drill.changesState;
+      const progName =
+        cs.progressionId === 'random'
+          ? 'Random Chords'
+          : PROGRESSIONS[cs.progressionId]?.name || cs.progressionId;
+      sum.textContent = `${progName} · ${getFamily(cs.familyId).shortName} (${cs.stringSetId})${cs.autoVoiceLead ? ' · Voice-Led' : ''}`;
+    } else {
+      const fams = this.drill.families.map((id) => VOICING_FAMILIES[id].shortName).join(' · ');
+      sum.textContent = `Families: ${fams}`;
+    }
   }
 
   _ensureDrillInitialized() {
@@ -306,32 +405,28 @@ export class ChordLab {
       this._renderExploreControls();
       this._updateExploreFretboard();
       this._renderExploreBottom();
+    } else if (this.subMode === 'position') {
+      if (this.positionState.sequence.length === 0) {
+        this._rebuildPositionSequence(false);
+      }
+      this._renderPositionView();
     } else {
       this._ensureDrillInitialized();
       this._renderDrillControls();
       this._updateDrillFretboard();
       this._renderDrillBottom();
     }
+    this._syncDrillCustomize();
     this._renderTopTools();
   }
 
   _renderTopTools() {
     const toolsEl = this.rootEl.querySelector('#cl-top-tools');
     if (this.subMode === 'explore') {
-      toolsEl.innerHTML = `
-        <span class="filter-label">Labels</span>
-        <div class="pill-group" id="cl-label-mode">
-          <button type="button" class="pill-btn ${this.explore.labelMode === 'both' ? 'is-active' : ''}" data-lbl="both">Notes + Degrees</button>
-          <button type="button" class="pill-btn ${this.explore.labelMode === 'degrees' ? 'is-active' : ''}" data-lbl="degrees">Degrees</button>
-          <button type="button" class="pill-btn ${this.explore.labelMode === 'notes' ? 'is-active' : ''}" data-lbl="notes">Notes</button>
-        </div>
-      `;
-      toolsEl.querySelectorAll('#cl-label-mode button').forEach((btn) => {
-        btn.onclick = () => {
-          this.explore.labelMode = btn.dataset.lbl;
-          this._refreshAll();
-        };
-      });
+      toolsEl.innerHTML = `<span class="quiet-tag">Chord Voicings &amp; Inversions</span>`;
+    } else if (this.subMode === 'position') {
+      const win = WINDOW_PRESETS.find((w) => w.id === this.positionState.windowId) || WINDOW_PRESETS[2];
+      toolsEl.innerHTML = `<span class="quiet-tag">Locked Window: ${win.label}</span>`;
     } else {
       const acc =
         this.drillSession.sessionAttempts > 0
@@ -344,7 +439,7 @@ export class ChordLab {
   }
 
   // =====================================================================
-  // SUB-MODE A: EXPLORE & VOICE-LEAD
+  // SUB-MODE A: EXPLORE (Calm dropdowns + Inversion pills + Options popover)
   // =====================================================================
 
   _getCurrentExplorePositions() {
@@ -375,11 +470,8 @@ export class ChordLab {
   _renderExploreControls() {
     const headEl = this.rootEl.querySelector('#cl-stage-head');
     const drillNav = this.rootEl.querySelector('#cl-drill-nav');
-    const consoleCard = this.rootEl.querySelector('#cl-controls-card');
     drillNav.classList.add('hidden');
     drillNav.innerHTML = '';
-    consoleCard.classList.add('hidden');
-    consoleCard.innerHTML = '';
 
     const fam = getFamily(this.explore.familyId);
     const voicing = this._getCurrentExploreVoicing();
@@ -415,15 +507,32 @@ export class ChordLab {
           }
         </div>
         <div class="panel-actions">
-          <label class="toggle-chip" title="Show all other inversions on this string set softly in the background">
-            <input type="checkbox" id="ex-neck-map" ${this.explore.neckMap ? 'checked' : ''} />
-            <span>Neck Map</span>
-          </label>
-          <button type="button" class="btn-secondary btn-sm ${this.explore.cycling ? 'is-active-danger' : ''}" id="ex-cycle-btn">
-            ${this.explore.cycling ? 'Stop Cycle' : 'Cycle Up Neck ↻'}
-          </button>
-          <button type="button" class="btn-secondary btn-sm" id="ex-arp-btn">Arpeggiate (A)</button>
           <button type="button" class="btn-primary btn-sm" id="ex-strum-btn">Strum (Space)</button>
+          <div class="popover-anchor">
+            <button type="button" class="btn-secondary btn-sm" id="cl-options-btn">Options ▾</button>
+            <div class="popover-menu ${this.explore.optionsOpen ? '' : 'hidden'}" id="cl-options-popover">
+              <button type="button" class="popover-action-btn" id="ex-arp-btn">
+                <span>Arpeggiate</span><kbd>A</kbd>
+              </button>
+              <button type="button" class="popover-action-btn" id="ex-cycle-btn">
+                <span>${this.explore.cycling ? 'Stop Cycle' : 'Cycle Up Neck ↻'}</span>
+              </button>
+              <div class="popover-divider"></div>
+              <label class="popover-check">
+                <input type="checkbox" id="ex-neck-map" ${this.explore.neckMap ? 'checked' : ''} />
+                <span>Neck Map (Sibling Inversions)</span>
+              </label>
+              <div class="popover-divider"></div>
+              <div class="popover-row popover-row-col">
+                <span class="popover-label">Marker Labels</span>
+                <div class="pill-group" id="cl-label-mode">
+                  <button type="button" class="pill-btn btn-xs ${this.explore.labelMode === 'both' ? 'is-active' : ''}" data-lbl="both">Notes + Deg</button>
+                  <button type="button" class="pill-btn btn-xs ${this.explore.labelMode === 'degrees' ? 'is-active' : ''}" data-lbl="degrees">Degrees</button>
+                  <button type="button" class="pill-btn btn-xs ${this.explore.labelMode === 'notes' ? 'is-active' : ''}" data-lbl="notes">Notes</button>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -455,6 +564,23 @@ export class ChordLab {
       };
     });
 
+    headEl.querySelector('#ex-strum-btn').onclick = () => {
+      if (voicing) this.synth.strumChord(voicing.notes);
+    };
+
+    const optBtn = headEl.querySelector('#cl-options-btn');
+    const optPop = headEl.querySelector('#cl-options-popover');
+    optBtn.onclick = (e) => {
+      e.stopPropagation();
+      this.explore.optionsOpen = !this.explore.optionsOpen;
+      optPop.classList.toggle('hidden', !this.explore.optionsOpen);
+    };
+    optPop.onclick = (e) => e.stopPropagation();
+
+    headEl.querySelector('#ex-arp-btn').onclick = () => {
+      if (voicing) this.synth.arpeggiateChord(voicing.notes);
+    };
+
     headEl.querySelector('#ex-neck-map').onchange = (e) => {
       this.explore.neckMap = e.target.checked;
       this._updateExploreFretboard();
@@ -465,16 +591,17 @@ export class ChordLab {
         this._stopCycle();
         this._refreshAll();
       } else {
+        this.explore.optionsOpen = false;
         this._startCycleUpNeck();
       }
     };
 
-    headEl.querySelector('#ex-strum-btn').onclick = () => {
-      if (voicing) this.synth.strumChord(voicing.notes);
-    };
-    headEl.querySelector('#ex-arp-btn').onclick = () => {
-      if (voicing) this.synth.arpeggiateChord(voicing.notes);
-    };
+    headEl.querySelectorAll('#cl-label-mode button').forEach((btn) => {
+      btn.onclick = () => {
+        this.explore.labelMode = btn.dataset.lbl;
+        this._refreshAll();
+      };
+    });
   }
 
   _stopCycle() {
@@ -565,6 +692,8 @@ export class ChordLab {
       mutedStrings: voicing ? voicing.mutedStrings : [],
       markers,
       secondaryMarkers,
+      outlineMarkers: [],
+      windowRange: null,
       ghostMode: 'none',
       showHeatmap: false,
     });
@@ -589,31 +718,6 @@ export class ChordLab {
     const notation = this.settings.notation;
     const fam = getFamily(this.explore.familyId);
 
-    const keyButtons = JAZZ_KEYS.map((k) => {
-      const label = formatNoteName(k.pc, notation);
-      const active = this.explore.rootPc === k.pc;
-      return `<button type="button" class="pill-btn key-pill ${active ? 'is-active' : ''}" data-pc="${k.pc}">${label}</button>`;
-    }).join('');
-
-    const familyButtons = FAMILY_ORDER.map((fId) => {
-      const f = VOICING_FAMILIES[fId];
-      return `<button type="button" class="pill-btn ${this.explore.familyId === fId ? 'is-active' : ''}" data-family="${fId}">${f.shortName}</button>`;
-    }).join('');
-
-    const qualityButtons = fam.qualities
-      .map((qId) => {
-        const q = CHORD_QUALITIES[qId];
-        return `<button type="button" class="pill-btn ${this.explore.qualityId === qId ? 'is-active' : ''}" data-quality="${qId}">${q.name}</button>`;
-      })
-      .join('');
-
-    const stringSetButtons = fam.stringSets
-      .map(
-        (ss) =>
-          `<button type="button" class="pill-btn ${this.explore.stringSetId === ss.id ? 'is-active' : ''}" data-ss="${ss.id}">${ss.shortLabel}</button>`
-      )
-      .join('');
-
     const rowsHtml = voicing
       ? [...voicing.notes]
           .sort((a, b) => a.stringNum - b.stringNum)
@@ -633,23 +737,50 @@ export class ChordLab {
 
     deck.innerHTML = `
       <div class="explore-split-deck">
-        <div class="selector-console">
-          <div class="control-block">
+        <div class="dropdown-console-grid">
+          <label class="field-select">
             <span class="filter-label">Root Key</span>
-            <div class="pill-group" id="ex-root-group">${keyButtons}</div>
-          </div>
-          <div class="control-block">
+            <select id="ex-root-sel" class="select-field">
+              ${JAZZ_KEYS.map(
+                (k) =>
+                  `<option value="${k.pc}" ${this.explore.rootPc === k.pc ? 'selected' : ''}>${formatNoteName(k.pc, notation)}</option>`
+              ).join('')}
+            </select>
+          </label>
+
+          <label class="field-select">
             <span class="filter-label">Voicing Family</span>
-            <div class="pill-group" id="ex-family-group">${familyButtons}</div>
-          </div>
-          <div class="control-block">
+            <select id="ex-family-sel" class="select-field">
+              ${FAMILY_ORDER.map(
+                (fId) =>
+                  `<option value="${fId}" ${this.explore.familyId === fId ? 'selected' : ''}>${VOICING_FAMILIES[fId].name}</option>`
+              ).join('')}
+            </select>
+          </label>
+
+          <label class="field-select">
             <span class="filter-label">Quality</span>
-            <div class="pill-group" id="ex-quality-group">${qualityButtons}</div>
-          </div>
-          <div class="control-block">
+            <select id="ex-quality-sel" class="select-field">
+              ${fam.qualities
+                .map(
+                  (qId) =>
+                    `<option value="${qId}" ${this.explore.qualityId === qId ? 'selected' : ''}>${CHORD_QUALITIES[qId].name}</option>`
+                )
+                .join('')}
+            </select>
+          </label>
+
+          <label class="field-select">
             <span class="filter-label">String Set</span>
-            <div class="pill-group" id="ex-ss-group">${stringSetButtons}</div>
-          </div>
+            <select id="ex-ss-sel" class="select-field">
+              ${fam.stringSets
+                .map(
+                  (ss) =>
+                    `<option value="${ss.id}" ${this.explore.stringSetId === ss.id ? 'selected' : ''}>${ss.label}</option>`
+                )
+                .join('')}
+            </select>
+          </label>
         </div>
 
         <div class="voicing-table-wrap">
@@ -671,58 +802,50 @@ export class ChordLab {
       </div>
     `;
 
-    deck.querySelectorAll('#ex-root-group button').forEach((btn) => {
-      btn.onclick = () => {
-        this._stopCycle();
-        this.explore.rootPc = Number(btn.dataset.pc);
-        this.explore.positionIdx = 0;
-        this._refreshAll();
-        const v = this._getCurrentExploreVoicing();
-        if (v) this.synth.strumChord(v.notes);
-      };
-    });
+    deck.querySelector('#ex-root-sel').onchange = (e) => {
+      this._stopCycle();
+      this.explore.rootPc = Number(e.target.value);
+      this.explore.positionIdx = 0;
+      this._refreshAll();
+      const v = this._getCurrentExploreVoicing();
+      if (v) this.synth.strumChord(v.notes);
+    };
 
-    deck.querySelectorAll('#ex-family-group button').forEach((btn) => {
-      btn.onclick = () => {
-        this._stopCycle();
-        const nextFamId = btn.dataset.family;
-        const nextFam = getFamily(nextFamId);
-        this.explore.familyId = nextFamId;
-        this.explore.qualityId = mapQualityForFamily(this.explore.qualityId, nextFamId);
-        this.explore.stringSetId = nextFam.stringSets[0].id;
-        this.explore.inversionIdx = 0;
-        this.explore.positionIdx = 0;
-        this._refreshAll();
-        const v = this._getCurrentExploreVoicing();
-        if (v) this.synth.strumChord(v.notes);
-      };
-    });
+    deck.querySelector('#ex-family-sel').onchange = (e) => {
+      this._stopCycle();
+      const nextFamId = e.target.value;
+      const nextFam = getFamily(nextFamId);
+      this.explore.familyId = nextFamId;
+      this.explore.qualityId = mapQualityForFamily(this.explore.qualityId, nextFamId);
+      this.explore.stringSetId = nextFam.stringSets[0].id;
+      this.explore.inversionIdx = 0;
+      this.explore.positionIdx = 0;
+      this._refreshAll();
+      const v = this._getCurrentExploreVoicing();
+      if (v) this.synth.strumChord(v.notes);
+    };
 
-    deck.querySelectorAll('#ex-quality-group button').forEach((btn) => {
-      btn.onclick = () => {
-        this._stopCycle();
-        this.explore.qualityId = btn.dataset.quality;
-        this.explore.positionIdx = 0;
-        this._refreshAll();
-        const v = this._getCurrentExploreVoicing();
-        if (v) this.synth.strumChord(v.notes);
-      };
-    });
+    deck.querySelector('#ex-quality-sel').onchange = (e) => {
+      this._stopCycle();
+      this.explore.qualityId = e.target.value;
+      this.explore.positionIdx = 0;
+      this._refreshAll();
+      const v = this._getCurrentExploreVoicing();
+      if (v) this.synth.strumChord(v.notes);
+    };
 
-    deck.querySelectorAll('#ex-ss-group button').forEach((btn) => {
-      btn.onclick = () => {
-        this._stopCycle();
-        this.explore.stringSetId = btn.dataset.ss;
-        this.explore.positionIdx = 0;
-        this._refreshAll();
-        const v = this._getCurrentExploreVoicing();
-        if (v) this.synth.strumChord(v.notes);
-      };
-    });
+    deck.querySelector('#ex-ss-sel').onchange = (e) => {
+      this._stopCycle();
+      this.explore.stringSetId = e.target.value;
+      this.explore.positionIdx = 0;
+      this._refreshAll();
+      const v = this._getCurrentExploreVoicing();
+      if (v) this.synth.strumChord(v.notes);
+    };
   }
 
   // =====================================================================
-  // SUB-MODE B: PRACTICE & DRILL
+  // SUB-MODE B: PRACTICE & DRILL (Build, Identify, Changes + Customize drawer)
   // =====================================================================
 
   _renderDrillControls() {
@@ -731,13 +854,11 @@ export class ChordLab {
     const kind = this.drill.kind;
 
     drillNav.classList.remove('hidden');
-    card.classList.remove('hidden');
-
     drillNav.innerHTML = `
       <div class="pill-group" id="dr-kind-group">
-        <button type="button" class="pill-btn ${kind === 'build' ? 'is-active' : ''}" data-kind="build">1. Build the Voicing</button>
-        <button type="button" class="pill-btn ${kind === 'identify' ? 'is-active' : ''}" data-kind="identify">2. Identify Shape</button>
-        <button type="button" class="pill-btn ${kind === 'changes' ? 'is-active' : ''}" data-kind="changes">3. Hands-Free Changes</button>
+        <button type="button" class="pill-btn ${kind === 'build' ? 'is-active' : ''}" data-kind="build">Build Voicing</button>
+        <button type="button" class="pill-btn ${kind === 'identify' ? 'is-active' : ''}" data-kind="identify">Identify Shape</button>
+        <button type="button" class="pill-btn ${kind === 'changes' ? 'is-active' : ''}" data-kind="changes">Changes Flow</button>
       </div>
     `;
 
@@ -830,11 +951,11 @@ export class ChordLab {
         </div>
         <div class="filter-row filter-row-secondary">
           <div class="filter-group">
-            <label class="toggle-chip" title="Automatically pick the nearest inversion to minimize finger movement">
+            <label class="toggle-chip">
               <input type="checkbox" id="chg-voice-lead" ${cs.autoVoiceLead ? 'checked' : ''} />
-              <span>Auto Voice-Leading (Nearest Inversion)</span>
+              <span>Auto Voice-Leading</span>
             </label>
-            <label class="toggle-chip" title="Test your recall by hiding the fretboard diagram until the timer finishes">
+            <label class="toggle-chip">
               <input type="checkbox" id="chg-hide-diagram" ${cs.hideUntilReveal ? 'checked' : ''} />
               <span>Hide Diagram Until Reveal</span>
             </label>
@@ -940,8 +1061,6 @@ export class ChordLab {
     return { familyId, qualityId, stringSet, inv, rootPc };
   }
 
-  // ---------------- DRILL 1: BUILD THE VOICING ----------------
-
   _nextBuildPrompt(shouldRefresh = true) {
     const { familyId, qualityId, stringSet, inv, rootPc } = this._pickRandomPromptSpec();
     const validPositions = solveVoicingPositions({
@@ -978,11 +1097,7 @@ export class ChordLab {
   }
 
   _onFretClick(cell) {
-    if (this.subMode === 'explore') {
-      this.synth.playNote(cell.midi);
-      return;
-    }
-    if (this.drill.kind !== 'build') {
+    if (this.subMode !== 'drill' || this.drill.kind !== 'build') {
       this.synth.playNote(cell.midi);
       return;
     }
@@ -994,7 +1109,7 @@ export class ChordLab {
     }
 
     if (!st.prompt.targetStrings.includes(cell.stringNum)) {
-      st.feedback = `Place notes only on the highlighted target strings (${st.prompt.stringSetLabel}).`;
+      st.feedback = `Place notes only on the highlighted strings (${st.prompt.stringSetLabel}).`;
       this._renderDrillBottom();
       return;
     }
@@ -1023,12 +1138,11 @@ export class ChordLab {
     if (!st.prompt || st.checked || st.revealed) return;
 
     if (st.placements.size < st.prompt.targetStrings.length) {
-      st.feedback = `Place a note on every target string (${st.placements.size}/${st.prompt.targetStrings.length} placed).`;
+      st.feedback = `Place a note on every target string (${st.placements.size}/${st.prompt.targetStrings.length}).`;
       this._renderDrillBottom();
       return;
     }
 
-    // Match against ALL valid octave positions of the asked chord + inversion
     let exactMatch = null;
     let closestRef = st.prompt.validPositions[0];
     let bestOverlap = -1;
@@ -1088,8 +1202,6 @@ export class ChordLab {
     this._refreshAll();
   }
 
-  // ---------------- DRILL 2: IDENTIFY SHAPE ----------------
-
   _nextIdentifyShapePrompt(shouldRefresh = true) {
     const { familyId, qualityId, stringSet, inv, rootPc } = this._pickRandomPromptSpec();
     const positions = solveVoicingPositions({
@@ -1114,12 +1226,8 @@ export class ChordLab {
       feedback: '',
     };
 
-    if (shouldRefresh) {
-      this._refreshAll();
-    }
-    if (preferred) {
-      this.synth.strumChord(preferred.notes);
-    }
+    if (shouldRefresh) this._refreshAll();
+    if (preferred) this.synth.strumChord(preferred.notes);
   }
 
   _checkIdentifyShapeAnswer() {
@@ -1156,8 +1264,6 @@ export class ChordLab {
     this.synth.strumChord(st.voicing.notes);
     this._refreshAll();
   }
-
-  // ---------------- DRILL 3: HANDS-FREE CHANGES ----------------
 
   _rebuildChangesSequence(preserveIndex = false) {
     const cs = this.drill.changesState;
@@ -1275,9 +1381,7 @@ export class ChordLab {
     const cs = this.drill.changesState;
     cs.revealed = true;
     const item = cs.sequence[cs.stepIndex];
-    if (item) {
-      this.synth.strumChord(item.voicing.notes);
-    }
+    if (item) this.synth.strumChord(item.voicing.notes);
     this._updateDrillFretboard();
     this._renderDrillBottom();
   }
@@ -1305,8 +1409,6 @@ export class ChordLab {
     this._updateDrillFretboard();
     this._renderDrillBottom();
   }
-
-  // ---------------- DRILL FRETBOARD & BOTTOM PANELS ----------------
 
   _updateDrillFretboard() {
     const kind = this.drill.kind;
@@ -1340,7 +1442,6 @@ export class ChordLab {
               subLabel: n.degree,
             }));
           } else {
-            // Show user's misses in coral, expected target notes in their degree colors/correct
             for (const n of ref.notes) {
               const userFret = st.placements.get(n.stringNum);
               if (!st.revealed && userFret !== undefined && userFret !== n.fret) {
@@ -1412,6 +1513,8 @@ export class ChordLab {
       mutedStrings,
       markers,
       secondaryMarkers: [],
+      outlineMarkers: [],
+      windowRange: null,
       ghostMode: 'none',
       showHeatmap: false,
     });
@@ -1455,13 +1558,13 @@ export class ChordLab {
           </p>
         </div>
         <div class="panel-actions">
-          <button type="button" class="btn-secondary" id="bld-preview-btn" ${st.placements.size === 0 ? 'disabled' : ''}>Preview Sound (Space)</button>
+          <button type="button" class="btn-secondary" id="bld-preview-btn" ${st.placements.size === 0 ? 'disabled' : ''}>Preview (Space)</button>
           ${
             !st.checked && !st.revealed
               ? `<button type="button" class="btn-secondary" id="bld-clear-btn">Clear</button>
                  <button type="button" class="btn-secondary" id="bld-reveal-btn">Reveal (R)</button>
                  <button type="button" class="btn-primary" id="bld-check-btn">Check (Enter)</button>`
-              : `<button type="button" class="btn-primary" id="bld-next-btn">Next Chord →</button>`
+              : `<button type="button" class="btn-primary" id="bld-next-btn">Next →</button>`
           }
         </div>
       </div>
@@ -1469,7 +1572,7 @@ export class ChordLab {
 
     deckEl.innerHTML = `
       <div class="deck-quiet-note">
-        <span>Click a fret on each highlighted string to place your fingers; click again to remove. Multiple octave positions are accepted.</span>
+        <span>Click a fret on each highlighted string to place your fingers; any valid octave position is accepted.</span>
       </div>
     `;
 
@@ -1525,14 +1628,14 @@ export class ChordLab {
           <h2 class="panel-title">Identify This ${fam.shortName} Voicing</h2>
           <p class="panel-desc">
             <span class="${st.checked ? (st.isCorrect ? 'feedback-ok' : 'feedback-err') : ''}">
-              ${st.feedback || 'Name the Root, Quality, and Inversion of the shape shown on the neck.'}
+              ${st.feedback || 'Name the Root, Quality, and Inversion shown on the neck.'}
             </span>
           </p>
         </div>
         <div class="panel-actions">
           <label class="toggle-chip">
             <input type="checkbox" id="ids-show-notes" ${st.showNotes ? 'checked' : ''} />
-            <span>Show Note Names</span>
+            <span>Show Notes</span>
           </label>
           <button type="button" class="btn-secondary" id="ids-hear-btn">Strum (Space)</button>
           ${
@@ -1655,7 +1758,7 @@ export class ChordLab {
           <div class="flashcard-timer">
             ${
               cs.intervalSec === 0
-                ? 'Manual — Space to reveal/advance'
+                ? 'Manual — Space to advance'
                 : cs.running
                   ? `Next in ${cs.secondsLeft}s · Up next: ${nextItem?.voicing.chordSymbol || ''}`
                   : `Paused · Up next: ${nextItem?.voicing.chordSymbol || ''}`
@@ -1721,5 +1824,235 @@ export class ChordLab {
     const revBtn = headEl.querySelector('#chg-reveal-btn');
     if (revBtn) revBtn.onclick = () => this._revealCurrentChange();
     headEl.querySelector('#chg-next-btn').onclick = () => this._advanceChange(1);
+  }
+
+  // =====================================================================
+  // SUB-MODE C: POSITION LOCK (4-fret brass box connector)
+  // =====================================================================
+
+  _rebuildPositionSequence(preserveIndex = false) {
+    const ps = this.positionState;
+    const win = WINDOW_PRESETS.find((w) => w.id === ps.windowId) || WINDOW_PRESETS[2];
+    const prog = PROGRESSIONS[ps.progressionId] || PROGRESSIONS['ii-V-I-maj'];
+    const rawChords = prog.getChords(ps.keyPc, 'dom7');
+
+    ps.sequence = solveProgressionInWindow({
+      chords: rawChords,
+      familyId: ps.familyId,
+      minFret: win.min,
+      maxFret: win.max,
+      notation: this.settings.notation,
+    });
+
+    if (!preserveIndex || ps.stepIndex >= ps.sequence.length) {
+      ps.stepIndex = 0;
+    }
+    ps.revealed = !ps.hideUntilReveal;
+  }
+
+  _stepPositionLock(delta = 1) {
+    const ps = this.positionState;
+    if (ps.sequence.length === 0) return;
+    ps.stepIndex = (ps.stepIndex + delta + ps.sequence.length) % ps.sequence.length;
+    ps.revealed = !ps.hideUntilReveal;
+    const item = ps.sequence[ps.stepIndex];
+    if (item && ps.revealed) {
+      this.synth.strumChord(item.voicing.notes);
+    }
+    this._renderPositionView();
+  }
+
+  _renderPositionView() {
+    const drillNav = this.rootEl.querySelector('#cl-drill-nav');
+    drillNav.classList.add('hidden');
+    drillNav.innerHTML = '';
+
+    const ps = this.positionState;
+    const win = WINDOW_PRESETS.find((w) => w.id === ps.windowId) || WINDOW_PRESETS[2];
+    const item = ps.sequence[ps.stepIndex];
+    const headEl = this.rootEl.querySelector('#cl-stage-head');
+    const deckEl = this.rootEl.querySelector('#cl-stage-deck');
+
+    const progStrip = ps.sequence
+      .map((entry, idx) => {
+        const active = idx === ps.stepIndex;
+        return `<button type="button" class="prog-chip ${active ? 'is-active' : ''}" data-idx="${idx}">
+          <span class="prog-roman">${entry.chord.roman || ''}</span>
+          <span class="prog-sym">${entry.voicing.chordSymbol}</span>
+        </button>`;
+      })
+      .join('');
+
+    headEl.innerHTML = `
+      <div class="prog-strip" aria-label="Position lock progression">${progStrip}</div>
+      ${
+        item
+          ? `<div class="explore-hero-rail">
+              <div class="voicing-title-row">
+                <h2 class="chord-symbol-lg">${item.voicing.chordSymbol}</h2>
+                <span class="inv-badge">${item.voicing.inversionLabel}</span>
+                <span class="muted-pill">${getFamily(ps.familyId).shortName} · Str ${item.voicing.stringSetId}</span>
+                ${
+                  item.voicing.isStrictWindow === false
+                    ? `<span class="hero-meta">±1 fret neighbor reach</span>`
+                    : `<span class="hero-meta">Locked strictly in ${win.label}</span>`
+                }
+              </div>
+              <div class="panel-actions">
+                <button type="button" class="btn-secondary btn-sm" id="pos-prev-btn">← Prev</button>
+                <button type="button" class="btn-primary btn-sm" id="pos-strum-btn">Strum (Space)</button>
+                ${
+                  ps.hideUntilReveal && !ps.revealed
+                    ? `<button type="button" class="btn-secondary btn-sm" id="pos-reveal-btn">Reveal (R)</button>`
+                    : ''
+                }
+                <button type="button" class="btn-secondary btn-sm" id="pos-next-btn">Next →</button>
+              </div>
+            </div>`
+          : `<p class="empty-msg">No voicings fit in ${win.label} for this progression.</p>`
+      }
+    `;
+
+    const showKey = ps.progressionId === 'ii-V-I-maj' || ps.progressionId === 'ii-V-i-min';
+    deckEl.innerHTML = `
+      <div class="dropdown-console-row">
+        <label class="field-select">
+          <span class="filter-label">Position Window</span>
+          <select id="pos-win-sel" class="select-field">
+            ${WINDOW_PRESETS.map(
+              (w) => `<option value="${w.id}" ${ps.windowId === w.id ? 'selected' : ''}>${w.label}</option>`
+            ).join('')}
+          </select>
+        </label>
+
+        <label class="field-select">
+          <span class="filter-label">Progression</span>
+          <select id="pos-prog-sel" class="select-field">
+            ${['ii-V-I-maj', 'ii-V-i-min', 'autumn-leaves', 'rhythm-changes', 'jazz-blues-f']
+              .map(
+                (id) =>
+                  `<option value="${id}" ${ps.progressionId === id ? 'selected' : ''}>${PROGRESSIONS[id].name}</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+
+        ${
+          showKey
+            ? `<label class="field-select">
+                <span class="filter-label">Key</span>
+                <select id="pos-key-sel" class="select-field">
+                  ${JAZZ_KEYS.map(
+                    (k) =>
+                      `<option value="${k.pc}" ${ps.keyPc === k.pc ? 'selected' : ''}>${formatNoteName(k.pc, this.settings.notation)}</option>`
+                  ).join('')}
+                </select>
+              </label>`
+            : ''
+        }
+
+        <label class="field-select">
+          <span class="filter-label">Voicing</span>
+          <select id="pos-fam-sel" class="select-field">
+            ${['triads', 'drop2', 'shell', 'caged']
+              .map(
+                (id) =>
+                  `<option value="${id}" ${ps.familyId === id ? 'selected' : ''}>${VOICING_FAMILIES[id].name}</option>`
+              )
+              .join('')}
+          </select>
+        </label>
+
+        <label class="toggle-chip">
+          <input type="checkbox" id="pos-hide-quiz" ${ps.hideUntilReveal ? 'checked' : ''} />
+          <span>Self-Quiz (Hide)</span>
+        </label>
+      </div>
+    `;
+
+    // Update fretboard with brass window bracket
+    const markers =
+      item && ps.revealed
+        ? item.voicing.notes.map((n) => ({
+            stringNum: n.stringNum,
+            fret: n.fret,
+            role: n.role,
+            label: n.noteName,
+            subLabel: n.degree,
+          }))
+        : [];
+
+    this.fretboard.update({
+      notation: this.settings.notation,
+      activeStrings: item && ps.familyId !== 'caged' ? getStringSet(ps.familyId, item.voicing.stringSetId).strings : [1, 2, 3, 4, 5, 6],
+      activeFretRange: [0, 15],
+      mutedStrings: item && ps.revealed ? item.voicing.mutedStrings : [],
+      markers,
+      secondaryMarkers: [],
+      outlineMarkers: [],
+      windowRange: [win.min, win.max],
+      ghostMode: 'none',
+      showHeatmap: false,
+    });
+
+    this._renderChordLegend(
+      this.rootEl.querySelector('#cl-legend'),
+      `Brass box locks your fretting hand to ${win.label}`
+    );
+
+    headEl.querySelectorAll('.prog-chip').forEach((btn) => {
+      btn.onclick = () => {
+        ps.stepIndex = Number(btn.dataset.idx);
+        ps.revealed = !ps.hideUntilReveal;
+        const sel = ps.sequence[ps.stepIndex];
+        if (sel && ps.revealed) this.synth.strumChord(sel.voicing.notes);
+        this._renderPositionView();
+      };
+    });
+
+    const prevBtn = headEl.querySelector('#pos-prev-btn');
+    if (prevBtn) prevBtn.onclick = () => this._stepPositionLock(-1);
+    const strumBtn = headEl.querySelector('#pos-strum-btn');
+    if (strumBtn && item) strumBtn.onclick = () => this.synth.strumChord(item.voicing.notes);
+    const revBtn = headEl.querySelector('#pos-reveal-btn');
+    if (revBtn) {
+      revBtn.onclick = () => {
+        ps.revealed = true;
+        if (item) this.synth.strumChord(item.voicing.notes);
+        this._renderPositionView();
+      };
+    }
+    const nextBtn = headEl.querySelector('#pos-next-btn');
+    if (nextBtn) nextBtn.onclick = () => this._stepPositionLock(1);
+
+    deckEl.querySelector('#pos-win-sel').onchange = (e) => {
+      ps.windowId = e.target.value;
+      this._rebuildPositionSequence(true);
+      this._renderPositionView();
+      this._renderTopTools();
+    };
+    deckEl.querySelector('#pos-prog-sel').onchange = (e) => {
+      ps.progressionId = e.target.value;
+      this._rebuildPositionSequence(false);
+      this._renderPositionView();
+    };
+    const keySel = deckEl.querySelector('#pos-key-sel');
+    if (keySel) {
+      keySel.onchange = (e) => {
+        ps.keyPc = Number(e.target.value);
+        this._rebuildPositionSequence(false);
+        this._renderPositionView();
+      };
+    }
+    deckEl.querySelector('#pos-fam-sel').onchange = (e) => {
+      ps.familyId = e.target.value;
+      this._rebuildPositionSequence(true);
+      this._renderPositionView();
+    };
+    deckEl.querySelector('#pos-hide-quiz').onchange = (e) => {
+      ps.hideUntilReveal = e.target.checked;
+      ps.revealed = !ps.hideUntilReveal;
+      this._renderPositionView();
+    };
   }
 }

@@ -1,38 +1,36 @@
-# FretLab — Guitar Fretboard & Chord Inversion Studio
+# FretLab — Guitar Study Bench
 
 Live app: **https://normandra.github.io/music-improv/**
 
-A focused, zero-dependency guitar practice studio designed to move beyond shape memorization and low-E/A string anchors toward true full-neck note fluency and chord inversion mastery.
+A focused, zero-dependency guitar practice bench built for moving past shape memorization and E/A string anchors toward complete fretboard fluency, chord inversions, and jazz improvisation.
 
-## Features
+## Modules
 
-### 1. Fretboard Notes Trainer
-- **Identify Note**: Name highlighted frets via a piano-aligned 12-note pad or keyboard shortcuts, with optional **Octave Anchors** flashing matching low-E/A landmarks after each answer.
-- **Find on Neck**: Locate notes on a single target string or sweep across all selected strings, with directional fret hints.
-- **Hands-Free Drill**: Real-guitar tempo flashcard mode with configurable countdown timer (`2s–10s` or manual `Space`), optional metronome click, and reference pitch reveal.
-- **Explore & Mastery Heatmap**: Click any fret to hear its pitch and highlight all octaves across the neck. Your accuracy and recall speed per fret are persisted locally in `localStorage` and can drive the **Focus Weak Spots** sampler and **Mastery Heatmap** overlay.
-- **Targeted Presets**: One-click **Middle Strings (D-G-B)** preset (plus Treble, Bass, All 6, individual string toggles, and fret range selectors).
+### 1. Fretboard
+- **Identify**: Name highlighted frets via a piano-aligned 12-note keybed, keyboard shortcuts, or **live microphone pitch detection**, with optional **Octave Anchors** on strings 6 & 5.
+- **Find**: Locate single-string or multi-string positions across the neck with directional fret hints.
+- **Intervals**: Sprint-drill cross-string interval shapes (`b3`, `3`, `4`, `b5`, `5`, `b7`, `7`, `8ve`) from strings 6–3 — including the `G → B` string `+1` fret shift — or explore interval shapes around any root.
+- **Hands-Free**: Timed flashcard loop (`2s–10s` or manual `Space`) with optional metronome and pitch reveal.
+- **Explore**: Hear any fret, highlight all matching octaves, view ghost note overlays, and track per-fret mastery in the local **Mastery Heatmap**.
+- **Customize ▾**: Collapsible filter drawer (closed by default) with string presets (**Middle D–G–B** highlighted), fret ranges, natural/chromatic pool, and weak-spot weighting.
 
-### 2. Chords & Inversions Lab
-- **Voicing Families**:
-  - **Close Triads** (`Major`, `Minor`, `Dim`, `Aug`) across all 4 string sets and all 3 inversions.
-  - **Drop 2 Seventh Chords** (`Maj7`, `7`, `m7`, `m7b5`, `dim7`) across all 3 adjacent 4-string sets and all 4 inversions.
-  - **Drop 3 Seventh Chords** (`Maj7`, `7`, `m7`, `m7b5`) across both string sets and all 4 inversions.
-  - **Shell Voicings** (`R-7-3` and `R-3-7` across strings `6-4-3`, `5-4-3`, `5-3-2`, `4-3-2`).
-  - **CAGED Movable Shapes** (`Major` & `Minor` C, A, G, E, D forms).
-- **Explore & Voice-Lead**: Toggle marker labels (`Notes + Degrees`, `Degrees`, `Notes`), enable **Neck Map** to see sibling inversions, or **Cycle Up Neck** to hear inversions ascend in tempo.
-- **Practice & Drill**:
-  - **Build the Voicing**: Construct requested chords and inversions directly on the fretboard with per-string feedback.
-  - **Identify Shape**: Recognize root, quality, and inversion by fretboard geometry (with optional note hints).
-  - **Hands-Free Changes**: Real-guitar workout over **ii–V–I (Major/Minor)**, **Cycle of 4ths**, **Autumn Leaves**, **Rhythm Changes**, **Jazz Blues in F**, or random chords, with **Auto Voice-Leading (Nearest Inversion)** showing per-string fret movement.
+### 2. Chords
+- **Explore**: Clean dropdown selectors for Root Key, Quality, Voicing Family (**Close Triads**, **Drop 2**, **Drop 3**, **Shell**, **CAGED**), and String Set, paired with inline Inversion pills, **Strum**, and an **Options ▾** menu (**Arpeggiate**, **Cycle Up Neck**, **Neck Map**, **Label Mode**).
+- **Practice**: **Build Voicing** on the neck, **Identify Shape**, and **Changes Flow** with automatic nearest-inversion voice-leading.
+- **Position Lock**: Lock your fretting hand inside a single 4-fret window (`1–4`, `4–7`, `5–8`, `7–10`, `9–12`) across `ii–V–I`, `Autumn Leaves`, `Rhythm Changes`, or `Jazz Blues`.
 
-### Audio & Notation
-- Built-in Web Audio API Karplus-Strong plucked guitar synthesizer (`Clean Jazz` and `Warm Acoustic` tones) — zero audio downloads required.
-- Instant toggle between **Jazz Flats (`Bb Eb Ab`)** and **Sharps (`C# F# G#`)**.
+### 3. Improv
+- **Pentatonic + Targets**: Overlay minor/major pentatonic boxes (`Box 1–5` or `Full Neck`) beneath active chord tones (`R`, `3`, `5`, `7`, plus optional `9` & `13`), highlighting outside-the-box target notes with gold halos.
+- **Guide-Tone Lines**: Walk `3rd & 7th` dyads on strings `4–3` or `3–2` across progressions with next-chord ghost resolution rings, self-quiz mode, and live mic verification.
+- **Chart & Backing Loop**: Enter or load jazz standards (`| Cm7 | F7 | Bbmaj7 |`), save custom charts in `localStorage`, and loop with a synthesized **Walking Bass + Swung Ride Cymbal + Guitar Comp** (`Mixer ▾` for BPM, beats per chord, and track toggles).
+
+### Live Microphone & Audio
+- **Mic**: Browser `getUserMedia` + YIN autocorrelation pitch detection works hands-free in `Identify`, `Find`, `Intervals`, `Hands-Free`, and `Guide-Tone Lines`.
+- **Synth Audio**: Built-in Web Audio Karplus-Strong guitar synth (`Jazz` & `Acoustic` tones) plus `Flats (♭)` / `Sharps (♯)` notation under the `⚙` settings menu.
 
 ## Local Development
 
-No build step or Node dependencies required. Serve the repo root with any static HTTP server:
+No build step or Node dependencies required. Serve the repository root over HTTP:
 
 ```bash
 python3 -m http.server 8765
@@ -40,21 +38,8 @@ python3 -m http.server 8765
 
 Then open `http://localhost:8765/`.
 
-### Running Music Theory Tests (macOS)
+### Running Unit Tests (macOS)
 
 ```bash
 /System/Library/Frameworks/JavaScriptCore.framework/Versions/A/Helpers/jsc -m tests/theory.test.mjs
 ```
-
-## Project Layout
-
-- `index.html` / `styles.css` — App shell and dark studio styling
-- `src/theory/music.js` — Standard tuning, pitch math, and diatonic chord-tone spelling
-- `src/theory/chords.js` — Algorithmic voicing solver, CAGED shapes, voice-leading matcher, and jazz progressions
-- `src/audio/guitarSynth.js` — Web Audio Karplus-Strong synth & metronome
-- `src/state/storage.js` — LocalStorage persistence & weighted weak-spot sampling
-- `src/components/fretboard.js` — Interactive SVG horizontal fretboard (`0–15` frets)
-- `src/modes/fretboardTrainer.js` — Fretboard notes trainer controller
-- `src/modes/chordLab.js` — Chords & inversions lab controller
-- `src/main.js` — App bootstrap and keyboard shortcuts
-- `tests/theory.test.mjs` — Exhaustive music-theory verification suite

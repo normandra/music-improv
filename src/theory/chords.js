@@ -624,6 +624,93 @@ export function findNearestVoicing(
   return { voicing: bestVoicing, movements };
 }
 
+/**
+ * Find voicings of a given chord/family locked within a fret window [minFret, maxFret].
+ */
+export function solveVoicingsInWindow({
+  familyId,
+  qualityId,
+  rootPc,
+  minFret = 5,
+  maxFret = 8,
+  notation = 'flats',
+  prevVoicing = null,
+}) {
+  const family = getFamily(familyId);
+  const mappedQ = mapQualityForFamily(qualityId, familyId);
+  const strict = [];
+  const near = [];
+  const center = (minFret + maxFret) / 2;
+
+  for (const ss of family.stringSets) {
+    for (const inv of family.inversions) {
+      const candidates = solveVoicingPositions({
+        familyId,
+        qualityId: mappedQ,
+        rootPc,
+        stringSetId: ss.id,
+        inversionIdx: inv.idx,
+        notation,
+        maxFret: 15,
+      });
+
+      for (const c of candidates) {
+        if (c.minFret >= minFret && c.maxFret <= maxFret) {
+          strict.push({ ...c, isStrictWindow: true });
+        } else if (
+          c.minFret >= Math.max(0, minFret - 1) &&
+          c.maxFret <= Math.min(15, maxFret + 1)
+        ) {
+          near.push({ ...c, isStrictWindow: false });
+        }
+      }
+    }
+  }
+
+  const pool = strict.length > 0 ? strict : near;
+  if (pool.length === 0) return [];
+
+  return pool.sort((a, b) => {
+    let scoreA = Math.abs(a.avgFret - center) * 0.5;
+    let scoreB = Math.abs(b.avgFret - center) * 0.5;
+    if (prevVoicing) {
+      const sameSetA = a.stringSetId === prevVoicing.stringSetId ? -1.5 : 0;
+      const sameSetB = b.stringSetId === prevVoicing.stringSetId ? -1.5 : 0;
+      scoreA += sameSetA + Math.abs(a.avgFret - prevVoicing.avgFret);
+      scoreB += sameSetB + Math.abs(b.avgFret - prevVoicing.avgFret);
+    }
+    return scoreA - scoreB;
+  });
+}
+
+export function solveProgressionInWindow({
+  chords,
+  familyId = 'triads',
+  minFret = 5,
+  maxFret = 8,
+  notation = 'flats',
+}) {
+  const results = [];
+  let prev = null;
+  for (const c of chords) {
+    const options = solveVoicingsInWindow({
+      familyId,
+      qualityId: c.qualityId,
+      rootPc: c.rootPc,
+      minFret,
+      maxFret,
+      notation,
+      prevVoicing: prev,
+    });
+    const chosen = options[0] || null;
+    if (chosen) {
+      results.push({ chord: c, voicing: chosen });
+      prev = chosen;
+    }
+  }
+  return results;
+}
+
 export const PROGRESSIONS = {
   'ii-V-I-maj': {
     id: 'ii-V-I-maj',

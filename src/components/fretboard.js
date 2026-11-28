@@ -101,6 +101,8 @@ export class FretboardView {
       mutedStrings: [],
       markers: [],
       secondaryMarkers: [],
+      outlineMarkers: [],
+      windowRange: null,
       ghostMode: 'none',
       showHeatmap: false,
       masteryData: {},
@@ -482,6 +484,30 @@ export class FretboardView {
       }
     }
 
+    // 7b. Position / Pentatonic Box window bracket
+    if (this.state.windowRange && Array.isArray(this.state.windowRange)) {
+      const [wMin, wMax] = this.state.windowRange;
+      const wx1 = wMin === 0 ? 35 : getFretBoundsX(wMin).x1 + 1.5;
+      const wx2 = getFretBoundsX(wMax).x2 - 1.5;
+      if (wx2 > wx1) {
+        svg.appendChild(
+          el('rect', {
+            x: wx1,
+            y: BOARD_TOP_Y - 6,
+            width: wx2 - wx1,
+            height: BOARD_BOTTOM_Y - BOARD_TOP_Y + 12,
+            rx: 5,
+            fill: 'rgba(200, 138, 30, 0.06)',
+            stroke: '#C88A1E',
+            'stroke-width': 2,
+            'stroke-dasharray': '6 3',
+            'pointer-events': 'none',
+            class: 'fb-window-frame',
+          })
+        );
+      }
+    }
+
     // 8. Ghost reference notes
     if (this.state.ghostMode && this.state.ghostMode !== 'none') {
       const ghostGroup = el('g', { class: 'fb-ghost-notes', 'pointer-events': 'none' });
@@ -556,7 +582,10 @@ export class FretboardView {
       }
     }
 
-    // 10. Secondary & Primary markers
+    // 10. Outline (pentatonic / ghost resolution), Secondary & Primary markers
+    if (this.state.outlineMarkers && this.state.outlineMarkers.length > 0) {
+      this._renderOutlineList(svg, this.state.outlineMarkers);
+    }
     if (this.state.secondaryMarkers && this.state.secondaryMarkers.length > 0) {
       this._renderMarkerList(svg, this.state.secondaryMarkers, true);
     }
@@ -660,6 +689,19 @@ export class FretboardView {
         );
       }
 
+      if (m.highlightRing) {
+        group.appendChild(
+          el('circle', {
+            cx,
+            cy,
+            r: radius + 3.4,
+            fill: 'none',
+            stroke: '#F5C451',
+            'stroke-width': 2.1,
+          })
+        );
+      }
+
       group.appendChild(
         el('circle', {
           cx,
@@ -716,6 +758,51 @@ export class FretboardView {
             )
           );
         }
+      }
+    }
+
+    svg.appendChild(group);
+  }
+
+  _renderOutlineList(svg, list) {
+    const group = el('g', {
+      class: 'fb-markers-outline',
+      'pointer-events': 'none',
+    });
+
+    for (const m of list) {
+      const cx = getFretCenterX(m.fret);
+      const cy = getStringY(m.stringNum);
+      const isRoot = m.isRoot || m.role === 'root';
+      const stroke = isRoot ? '#E5A93C' : 'rgba(243, 239, 230, 0.65)';
+      const fill = isRoot ? 'rgba(200, 138, 30, 0.18)' : 'rgba(243, 239, 230, 0.1)';
+
+      group.appendChild(
+        el('circle', {
+          cx,
+          cy,
+          r: 12.2,
+          fill,
+          stroke,
+          'stroke-width': isRoot ? 1.8 : 1.3,
+          'stroke-dasharray': m.dashed ? '3 2' : null,
+        })
+      );
+
+      if (m.label) {
+        group.appendChild(
+          el(
+            'text',
+            {
+              x: cx,
+              y: cy + 3.6,
+              'text-anchor': 'middle',
+              fill: m.fret === 0 ? '#1C1917' : '#F5F2EB',
+              class: 'fb-outline-text',
+            },
+            m.label
+          )
+        );
       }
     }
 

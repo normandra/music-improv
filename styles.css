@@ -203,7 +203,8 @@ input {
 }
 
 .trainer-layout,
-.chordlab-layout {
+.chordlab-layout,
+.improv-layout {
   display: flex;
   flex-direction: column;
   gap: 14px;
@@ -214,12 +215,13 @@ input {
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-lg);
   box-shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 8px 24px rgba(28, 25, 23, 0.04);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .stage-head {
   padding: 16px 20px 14px;
   border-bottom: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
 }
 
 .fretboard-stage {
@@ -231,6 +233,7 @@ input {
   padding: 16px 20px 18px;
   border-top: 1px solid var(--border-subtle);
   background: #f7f4ec;
+  border-radius: 0 0 var(--radius-lg) var(--radius-lg);
 }
 
 .console-strip {
@@ -1258,6 +1261,269 @@ button:disabled {
   font-size: 0.9rem;
 }
 
+/* ---------------- Mic, Popovers, Customize & New Studio Controls ---------------- */
+
+.mic-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mic-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--text-muted);
+}
+
+.mic-btn.is-active {
+  background: rgba(31, 122, 83, 0.1);
+  border-color: var(--ok);
+  color: var(--ok);
+  font-weight: 600;
+}
+
+.mic-btn.is-active .mic-dot {
+  background: var(--ok);
+  box-shadow: 0 0 0 3px rgba(31, 122, 83, 0.22);
+}
+
+.mic-status-bar {
+  max-width: 1220px;
+  margin: 10px auto -6px;
+  padding: 7px 24px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.81rem;
+  color: var(--ok);
+}
+
+.mic-status-bar.is-error {
+  color: var(--err);
+  justify-content: space-between;
+}
+
+.mic-live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+
+.popover-anchor {
+  position: relative;
+  display: inline-block;
+}
+
+.popover-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 245px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: 0 12px 32px rgba(28, 25, 23, 0.16);
+  padding: 10px 12px;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+}
+
+.popover-row-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.popover-label {
+  font-size: 0.8rem;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.popover-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 2px 0;
+}
+
+.popover-action-btn {
+  width: 100%;
+  background: transparent;
+  border: none;
+  padding: 5px 4px;
+  border-radius: 4px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.popover-action-btn:hover {
+  background: var(--bg-hover);
+}
+
+.popover-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.81rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  padding: 2px 0;
+}
+
+.popover-check input {
+  accent-color: var(--accent);
+  margin: 0;
+}
+
+.range-input {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+.customize-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 2px;
+}
+
+.scope-summary,
+.quiet-tag {
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.dropdown-console-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(150px, 1fr));
+  gap: 12px 14px;
+}
+
+.dropdown-console-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+}
+
+.field-select {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 145px;
+}
+
+.select-field {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  border-radius: var(--radius-sm);
+  padding: 6px 10px;
+  font-size: 0.83rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.select-field:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.beat-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+}
+
+.beat-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  transition: transform 0.08s ease, background 0.08s ease;
+}
+
+.beat-dot.is-active {
+  background: var(--accent);
+  transform: scale(1.3);
+}
+
+.fb-outline-text {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.chart-editor-drawer {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chart-textarea {
+  width: 100%;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 0.84rem;
+  color: var(--text-primary);
+  resize: vertical;
+}
+
+.chart-textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.chart-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.input-sm {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 5px 9px;
+  font-size: 0.81rem;
+  color: var(--text-primary);
+  min-width: 165px;
+}
+
+.pill-btn.is-off {
+  color: var(--err);
+}
+
 /* ---------------- Modal ---------------- */
 
 .modal-backdrop {
@@ -1356,5 +1622,11 @@ kbd {
   }
   .legend-note {
     margin-left: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .dropdown-console-grid {
+    grid-template-columns: 1fr;
   }
 }
