@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>FretLab — Guitar Fretboard &amp; Chord Inversion Studio</title>
+    <meta
+      name="description"
+      content="Interactive guitar fretboard note trainer and chord voicing &amp; inversion lab with Web Audio playback and jazz voice-leading."
+    />
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='10' fill='%23f3efe6' stroke='%23d8d0c0' stroke-width='2'/%3E%3Crect x='9' y='16' width='46' height='32' rx='3' fill='%23291912' stroke='%23ddd2be' stroke-width='2.5'/%3E%3Cline x1='24' y1='17' x2='24' y2='47' stroke='%23a69d91' stroke-width='2'/%3E%3Cline x1='40' y1='17' x2='40' y2='47' stroke='%23a69d91' stroke-width='2'/%3E%3Ccircle cx='32' cy='26' r='5' fill='%23d94826'/%3E%3Ccircle cx='47' cy='38' r='5' fill='%232468b5'/%3E%3C/svg%3E"
+    />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand">
+          <svg
+            class="brand-emblem"
+            viewBox="0 0 28 28"
+            width="26"
+            height="26"
+            aria-hidden="true"
+          >
+            <rect x="2" y="5" width="24" height="18" rx="2" fill="#2A1A13" stroke="#C5B9A5" stroke-width="1.4" />
+            <line x1="10" y1="5.5" x2="10" y2="22.5" stroke="#A79D90" stroke-width="1.2" />
+            <line x1="18" y1="5.5" x2="18" y2="22.5" stroke="#A79D90" stroke-width="1.2" />
+            <line x1="2.5" y1="10.5" x2="25.5" y2="10.5" stroke="#D8DDE6" stroke-width="0.9" />
+            <line x1="2.5" y1="17.5" x2="25.5" y2="17.5" stroke="#C9A978" stroke-width="1.2" />
+            <circle cx="14" cy="10.5" r="2.7" fill="#D94826" />
+            <circle cx="22" cy="17.5" r="2.7" fill="#FBF9F4" />
+          </svg>
+          <div class="brand-text">
+            <h1 class="brand-title">FretLab</h1>
+            <span class="brand-sub">Guitar Study Bench</span>
+          </div>
+        </div>
+
+        <nav class="primary-nav" role="tablist" aria-label="Primary Studio Modes">
+          <button type="button" class="nav-tab is-active" data-mode="fretboard" role="tab">
+            Fretboard Notes
+          </button>
+          <button type="button" class="nav-tab" data-mode="chords" role="tab">
+            Chords &amp; Inversions
+          </button>
+        </nav>
+
+        <div class="topbar-controls">
+          <button
+            type="button"
+            class="tool-btn"
+            id="btn-notation"
+            title="Toggle between Jazz Flats (Bb Eb Ab) and Sharps (C# F# G#)"
+          >
+            Flats (♭)
+          </button>
+          <button
+            type="button"
+            class="tool-btn"
+            id="btn-tone"
+            title="Switch guitar synth tone between Clean Jazz and Bright Acoustic"
+          >
+            Tone: Jazz
+          </button>
+          <button type="button" class="tool-btn" id="btn-mute" title="Mute or unmute guitar audio">
+            Audio: On
+          </button>
+          <button
+            type="button"
+            class="tool-btn tool-btn-icon"
+            id="btn-help"
+            aria-label="Keyboard shortcuts"
+            title="Keyboard shortcuts (?)"
+          >
+            ?
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <main id="app" class="app-main"></main>
+
+    <div
+      class="modal-backdrop hidden"
+      id="help-modal"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="help-modal-title"
+    >
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="help-modal-title">Keyboard Shortcuts</h2>
+          <button type="button" class="btn-ghost" id="btn-close-help" aria-label="Close">✕</button>
+        </div>
+        <div class="shortcut-list">
+          <div class="shortcut-group">
+            <h3>Global</h3>
+            <div class="shortcut-row"><span>Toggle Shortcuts</span><span class="shortcut-keys"><kbd>?</kbd></span></div>
+            <div class="shortcut-row"><span>Close Modal / Cancel Modifier</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
+          </div>
+          <div class="shortcut-group">
+            <h3>Fretboard Notes</h3>
+            <div class="shortcut-row"><span>Identify Note (Natural)</span><span class="shortcut-keys"><kbd>A</kbd>–<kbd>G</kbd></span></div>
+            <div class="shortcut-row"><span>Sharp / Flat Prefix (or Shift+Letter)</span><span class="shortcut-keys"><kbd>#</kbd> / <kbd>-</kbd></span></div>
+            <div class="shortcut-row"><span>Hear Note / Reveal Hands-Free</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
+            <div class="shortcut-row"><span>Next / Play-Pause Hands-Free</span><span class="shortcut-keys"><kbd>Space</kbd> / <kbd>Enter</kbd></span></div>
+          </div>
+          <div class="shortcut-group">
+            <h3>Chords &amp; Inversions</h3>
+            <div class="shortcut-row"><span>Strum Chord / Play-Pause Changes</span><span class="shortcut-keys"><kbd>Space</kbd></span></div>
+            <div class="shortcut-row"><span>Arpeggiate Chord (Explore)</span><span class="shortcut-keys"><kbd>A</kbd></span></div>
+            <div class="shortcut-row"><span>Prev / Next Inversion or Change</span><span class="shortcut-keys"><kbd>←</kbd> / <kbd>→</kbd></span></div>
+            <div class="shortcut-row"><span>Check / Next Drill</span><span class="shortcut-keys"><kbd>Enter</kbd></span></div>
+            <div class="shortcut-row"><span>Reveal Voicing</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
