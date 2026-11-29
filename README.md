@@ -6,6 +6,11 @@ A focused, zero-dependency guitar practice bench built for moving past shape mem
 
 ## Modules
 
+### 0. Daily (Guided Learning Path & Quizzes)
+- **Today's Daily Mix**: Deterministic 8-question daily workout blending middle-string notes, G→B warp intervals, triad/Drop 2 inversions, shape building, and jazz guide-tone targets.
+- **5-Unit Curriculum Path**: 15 structured lessons progressing from Middle-String Fluency (D/G/B) through Cross-String Intervals, Close Triads & Inversions, Shells & Drop 2, and Playing Over Jazz Changes.
+- **Streaks, XP & Spaced Review**: Tracks daily XP goals (`30 / 50 / 80 XP`), practice streaks, 7-day cadence, focus hearts (with Practice Shield), and end-of-lesson spaced mistake retries.
+
 ### 1. Fretboard
 - **Identify**: Name highlighted frets via a piano-aligned 12-note keybed, keyboard shortcuts, or **live microphone pitch detection**, with optional **Octave Anchors** on strings 6 & 5.
 - **Find**: Locate single-string or multi-string positions across the neck with directional fret hints.
@@ -25,7 +30,7 @@ A focused, zero-dependency guitar practice bench built for moving past shape mem
 - **Chart & Backing Loop**: Enter or load jazz standards (`| Cm7 | F7 | Bbmaj7 |`), save custom charts in `localStorage`, and loop with a synthesized **Walking Bass + Swung Ride Cymbal + Guitar Comp** (`Mixer ▾` for BPM, beats per chord, and track toggles).
 
 ### Live Microphone & Audio
-- **Mic**: Browser `getUserMedia` + YIN autocorrelation pitch detection works hands-free in `Identify`, `Find`, `Intervals`, `Hands-Free`, and `Guide-Tone Lines`.
+- **Mic**: Browser `getUserMedia` + YIN autocorrelation pitch detection works hands-free in `Daily` quizzes, `Identify`, `Find`, `Intervals`, `Hands-Free`, and `Guide-Tone Lines`.
 - **Synth Audio**: Built-in Web Audio Karplus-Strong guitar synth (`Jazz` & `Acoustic` tones) plus `Flats (♭)` / `Sharps (♯)` notation under the `⚙` settings menu.
 
 ## Local Development

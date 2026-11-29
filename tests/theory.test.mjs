@@ -36,6 +36,24 @@ import {
 
 import { detectPitchYin } from '../src/audio/micPitch.js';
 
+import {
+  CURRICULUM_UNITS,
+  buildDailyChallenge,
+  checkBuiltChordAnswer,
+  generateLessonQuiz,
+  getAllLessons,
+  getNextRecommendedLesson,
+} from '../src/theory/curriculum.js';
+
+import {
+  getDailyStatus,
+  getLocalDateKey,
+  recordDailySession,
+  resetDailyProgress,
+  setDailyGoalXp,
+  shiftDateKey,
+} from '../src/state/storage.js';
+
 let passed = 0;
 let failed = 0;
 
@@ -386,6 +404,164 @@ for (const tp of guitarTestPitches) {
   assert(Math.abs(detected.cents) <= 15, `YIN cents within ±15 (got ${detected.cents})`);
 }
 assertEqual(detectPitchYin(new Float32Array(4096), sr), null, 'YIN ignores silence');
+
+// 13. Duolingo-style Curriculum & Quiz Generator
+assertEqual(CURRICULUM_UNITS.length, 5, '5 curriculum units');
+const allLessons = getAllLessons();
+assertEqual(allLessons.length, 15, '15 structured lessons across units');
+const uniqueLessonIds = new Set(allLessons.map((l) => l.id));
+assertEqual(uniqueLessonIds.size, 15, 'All lesson IDs unique');
+
+for (const lesson of allLessons) {
+  for (const notation of ['flats', 'sharps']) {
+    const quiz = generateLessonQuiz(lesson.id, {
+      notation,
+      seed: `test-${lesson.id}-${notation}`,
+    });
+    assertEqual(
+      quiz.questions.length,
+      lesson.steps.length,
+      `Lesson ${lesson.id} (${notation}) generates exact step count`
+    );
+
+    for (const q of quiz.questions) {
+      if (q.type === 'identify-note') {
+        assert(q.fret >= 0 && q.fret <= 15, `${q.id} fret in 0..15`);
+        assert(q.stringNum >= 1 && q.stringNum <= 6, `${q.id} valid string`);
+      } else if (q.type === 'find-note') {
+        assert(q.validPositions.length >= 1, `${q.id} has find target`);
+        for (const p of q.validPositions) {
+          assertEqual(p.pc, q.pc, `${q.id} find target pc matches`);
+        }
+      } else if (q.type === 'find-interval') {
+        assert(q.targets.length >= 1, `${q.id} has interval target`);
+        if (lesson.id === 'u2-gb-warp') {
+          assert(
+            q.targets.every((t) => t.crossesGBWarp),
+            `${q.id} strictly tests G->B warp`
+          );
+        }
+      } else if (q.type === 'identify-chord') {
+        assertEqual(q.options.length, 4, `${q.id} has 4 chord options`);
+        assertEqual(
+          q.options.filter((o) => o.isCorrect).length,
+          1,
+          `${q.id} has exactly 1 correct chord option`
+        );
+        const symbols = new Set(
+          q.options.map((o) => `${o.rootPc}:${o.qualityId}`)
+        );
+        assertEqual(symbols.size, 4, `${q.id} chord options strictly unique`);
+      } else if (q.type === 'identify-inversion') {
+        assert(q.options.length >= 3, `${q.id} has inversion options`);
+        assertEqual(
+          q.options.filter((o) => o.isCorrect).length,
+          1,
+          `${q.id} has exactly 1 correct inversion`
+        );
+      } else if (q.type === 'build-chord') {
+        assert(q.validVoicings.length >= 1, `${q.id} has build target voicing`);
+        const exactPins = {};
+        for (const n of q.voicing.notes) {
+          exactPins[n.stringNum] = n.fret;
+        }
+        assert(checkBuiltChordAnswer(q, exactPins), `${q.id} accepts exact built voicing`);
+        const wrongPins = { ...exactPins };
+        const firstStr = q.requiredStrings[0];
+        wrongPins[firstStr] = wrongPins[firstStr] === 15 ? 14 : wrongPins[firstStr] + 1;
+        assert(!checkBuiltChordAnswer(q, wrongPins), `${q.id} rejects shifted wrong voicing`);
+      } else if (q.type === 'target-tone') {
+        if (q.subtype === 'guide-tone') {
+          assert(
+            q.movingToNote.fret !== q.movingFromNote.fret,
+            `${q.id} guide tone actually resolves`
+          );
+        } else {
+          assert(q.validPositions.length >= 1, `${q.id} has pentatonic outside target`);
+        }
+      }
+    }
+  }
+}
+
+// 14. Deterministic Daily Challenge Builder
+const dailyA = buildDailyChallenge({ dateKey: '2026-11-29', notation: 'flats' });
+const dailyB = buildDailyChallenge({ dateKey: '2026-11-29', notation: 'flats' });
+const dailyNext = buildDailyChallenge({ dateKey: '2026-11-30', notation: 'flats' });
+assertEqual(dailyA.questions.length, 8, 'Daily mix has 8 questions');
+assertEqual(
+  dailyA.questions.map((q) => q.type),
+  dailyB.questions.map((q) => q.type),
+  'Daily mix deterministic for same date'
+);
+assert(
+  new Set(dailyA.questions.map((q) => q.type)).size >= 4,
+  'Daily mix covers at least 4 distinct question types'
+);
+assert(
+  JSON.stringify(dailyA.questions.map((q) => q.pc ?? q.rootPc ?? q.keyPc)) !==
+    JSON.stringify(dailyNext.questions.map((q) => q.pc ?? q.rootPc ?? q.keyPc)),
+  'Daily mix rotates on subsequent calendar date'
+);
+
+// 15. Daily XP, Goal & Streak Persistence
+resetDailyProgress();
+const d1 = getLocalDateKey(new Date(2026, 10, 25)); // 2026-11-25
+const d2 = shiftDateKey(d1, 1); // 2026-11-26
+const d4 = shiftDateKey(d1, 3); // 2026-11-28 (skipped d3)
+
+setDailyGoalXp(50);
+let res = recordDailySession({
+  lessonId: 'u1-d-string',
+  xpEarned: 20,
+  accuracyPct: 100,
+  todayKey: d1,
+});
+assertEqual(res.status.effectiveStreak, 1, 'Day 1 starts streak at 1');
+assertEqual(res.status.todayXp, 20, 'Day 1 XP = 20');
+assertEqual(res.status.dailyGoalMet, false, '20/50 XP not yet met');
+assertEqual(
+  getNextRecommendedLesson(res.progress.completedLessons).id,
+  'u1-g-string',
+  'Next recommended lesson advances after completing lesson 1'
+);
+
+res = recordDailySession({
+  isDailyQuiz: true,
+  xpEarned: 30,
+  accuracyPct: 90,
+  todayKey: d1,
+});
+assertEqual(res.streakIncremented, false, 'Same-day second session does not double-increment streak');
+assertEqual(res.status.effectiveStreak, 1, 'Streak remains 1 on Day 1');
+assertEqual(res.status.todayXp, 50, 'Day 1 XP reaches 50');
+assertEqual(res.goalJustMet, true, 'Goal met trigger fires cleanly');
+assertEqual(res.status.dailyQuizDoneToday, true, 'Daily quiz recorded for Day 1');
+
+res = recordDailySession({
+  lessonId: 'u1-g-string',
+  xpEarned: 25,
+  accuracyPct: 86,
+  todayKey: d2,
+});
+assertEqual(res.streakIncremented, true, 'Consecutive day increments streak');
+assertEqual(res.status.effectiveStreak, 2, 'Streak is 2 on Day 2');
+
+const skippedStatus = getDailyStatus(res.progress, d4);
+assertEqual(skippedStatus.effectiveStreak, 0, 'Skipped day resets active streak readout');
+assertEqual(skippedStatus.bestStreakDays, 2, 'Best streak remains preserved');
+
+res = recordDailySession({
+  lessonId: 'u1-b-string',
+  xpEarned: 25,
+  accuracyPct: 100,
+  todayKey: d4,
+});
+assertEqual(res.status.effectiveStreak, 1, 'Practicing after gap restarts streak at 1');
+assertEqual(res.status.bestStreakDays, 2, 'Best streak still 2');
+
+resetDailyProgress();
+assertEqual(getDailyStatus().progress.xp, 0, 'resetDailyProgress zeroes XP cleanly');
 
 print(
   `THEORY TESTS PASSED: ${passed} assertions across ${totalVoicingCombos} voicing combos. Over-15 fallbacks: ${over15Reports.length}`

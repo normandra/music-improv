@@ -10,6 +10,7 @@ import { loadSettings, saveSettings } from './state/storage.js';
 import { FretboardTrainer } from './modes/fretboardTrainer.js';
 import { ChordLab } from './modes/chordLab.js';
 import { ImprovStudio } from './modes/improvStudio.js';
+import { DailyPath } from './modes/dailyPath.js';
 
 const appRoot = document.getElementById('app');
 const navTabs = document.querySelectorAll('.primary-nav .nav-tab');
@@ -141,7 +142,9 @@ function mountMode(modeId) {
     },
   };
 
-  if (modeId === 'chords') {
+  if (modeId === 'daily') {
+    activeController = new DailyPath(appRoot, common);
+  } else if (modeId === 'chords') {
     activeController = new ChordLab(appRoot, { ...common, session: chordSession });
   } else if (modeId === 'improv') {
     activeController = new ImprovStudio(appRoot, { ...common, session: improvSession });
@@ -260,7 +263,7 @@ document.addEventListener('keydown', (e) => {
 
 syncTopControls();
 mountMode(
-  settings.activeMode === 'chords' || settings.activeMode === 'improv'
+  ['daily', 'fretboard', 'chords', 'improv'].includes(settings.activeMode)
     ? settings.activeMode
-    : 'fretboard'
+    : 'daily'
 );

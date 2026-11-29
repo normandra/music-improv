@@ -1,12 +1,13 @@
 /**
- * Namespaced localStorage persistence for settings and per-fret mastery tracking.
+ * Namespaced localStorage persistence for settings, per-fret mastery, and daily learning streak/XP.
  */
 
 const SETTINGS_KEY = 'fretlab_v1_settings';
 const MASTERY_KEY = 'fretlab_v1_mastery';
+const DAILY_KEY = 'fretlab_v1_daily';
 
 const DEFAULT_SETTINGS = {
-  activeMode: 'fretboard',
+  activeMode: 'daily',
   notation: 'flats',
   muted: false,
   tone: 'jazz',
@@ -22,8 +23,22 @@ const DEFAULT_SETTINGS = {
   },
 };
 
+const DEFAULT_DAILY = {
+  xp: 0,
+  dailyGoalXp: 50,
+  streakDays: 0,
+  bestStreakDays: 0,
+  lastPracticeDate: null,
+  xpByDate: {},
+  completedLessons: {},
+  dailyQuizDates: [],
+};
+
+const ALLOWED_GOAL_XPS = [30, 50, 80];
+
 let memorySettings = null;
 let memoryMastery = null;
+let memoryDaily = null;
 
 function getStorage() {
   try {
@@ -204,4 +219,187 @@ export function pickWeightedTarget(candidates, focusWeak = true, excludeKey = nu
 
 export function resetMastery() {
   saveMastery({});
+}
+
+/* ---------------- Daily Path, XP & Streak Persistence ---------------- */
+
+function pad2(n) {
+  return String(n).padStart(2, '0');
+}
+
+export function getLocalDateKey(date = new Date()) {
+  return `${date.getFullYear()}-${pad2(date.getMonth() + 1)}-${pad2(date.getDate())}`;
+}
+
+export function shiftDateKey(dateKey, deltaDays) {
+  const [y, m, d] = String(dateKey).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${pad2(dt.getUTCMonth() + 1)}-${pad2(dt.getUTCDate())}`;
+}
+
+function normalizeDailyProgress(raw) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const goal = ALLOWED_GOAL_XPS.includes(Number(src.dailyGoalXp)) ? Number(src.dailyGoalXp) : 50;
+  return {
+    xp: Math.max(0, Number(src.xp) || 0),
+    dailyGoalXp: goal,
+    streakDays: Math.max(0, Number(src.streakDays) || 0),
+    bestStreakDays: Math.max(0, Number(src.bestStreakDays) || 0),
+    lastPracticeDate: typeof src.lastPracticeDate === 'string' ? src.lastPracticeDate : null,
+    xpByDate: src.xpByDate && typeof src.xpByDate === 'object' ? { ...src.xpByDate } : {},
+    completedLessons:
+      src.completedLessons && typeof src.completedLessons === 'object'
+        ? { ...src.completedLessons }
+        : {},
+    dailyQuizDates: Array.isArray(src.dailyQuizDates) ? [...src.dailyQuizDates] : [],
+  };
+}
+
+export function loadDailyProgress() {
+  const store = getStorage();
+  if (!store) {
+    return normalizeDailyProgress(memoryDaily);
+  }
+  try {
+    const raw = store.getItem(DAILY_KEY);
+    if (!raw) return normalizeDailyProgress(null);
+    return normalizeDailyProgress(JSON.parse(raw));
+  } catch {
+    return normalizeDailyProgress(null);
+  }
+}
+
+export function saveDailyProgress(data) {
+  const normalized = normalizeDailyProgress(data);
+  memoryDaily = normalized;
+  const store = getStorage();
+  if (store) {
+    try {
+      store.setItem(DAILY_KEY, JSON.stringify(normalized));
+    } catch {
+      // Ignore quota errors
+    }
+  }
+  return normalized;
+}
+
+export function resetDailyProgress() {
+  return saveDailyProgress(DEFAULT_DAILY);
+}
+
+export function setDailyGoalXp(goalXp) {
+  const progress = loadDailyProgress();
+  const valid = ALLOWED_GOAL_XPS.includes(Number(goalXp)) ? Number(goalXp) : 50;
+  return saveDailyProgress({ ...progress, dailyGoalXp: valid });
+}
+
+export function getDailyStatus(progress = loadDailyProgress(), todayKey = getLocalDateKey()) {
+  const norm = normalizeDailyProgress(progress);
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+  const practicedToday = norm.lastPracticeDate === todayKey;
+  const streakAlive = practicedToday || norm.lastPracticeDate === yesterdayKey;
+  const effectiveStreak = streakAlive ? norm.streakDays : 0;
+  const todayXp = norm.xpByDate[todayKey] || 0;
+  const dailyGoalXp = norm.dailyGoalXp || 50;
+  const dailyGoalMet = todayXp >= dailyGoalXp;
+  const dailyQuizDoneToday = norm.dailyQuizDates.includes(todayKey);
+
+  const dayLetters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
+  const weekDays = [];
+  for (let offset = -6; offset <= 0; offset++) {
+    const dk = shiftDateKey(todayKey, offset);
+    const [y, m, d] = dk.split('-').map(Number);
+    const utcDay = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+    const xp = norm.xpByDate[dk] || 0;
+    weekDays.push({
+      dateKey: dk,
+      shortDay: dayLetters[utcDay],
+      xp,
+      practiced: xp > 0,
+      isToday: offset === 0,
+    });
+  }
+
+  return {
+    progress: norm,
+    todayKey,
+    effectiveStreak,
+    bestStreakDays: norm.bestStreakDays,
+    practicedToday,
+    todayXp,
+    dailyGoalXp,
+    dailyGoalMet,
+    dailyQuizDoneToday,
+    weekDays,
+  };
+}
+
+export function recordDailySession({
+  lessonId = null,
+  isDailyQuiz = false,
+  xpEarned = 20,
+  accuracyPct = 100,
+  todayKey = getLocalDateKey(),
+} = {}) {
+  const progress = loadDailyProgress();
+  const prevTodayXp = progress.xpByDate[todayKey] || 0;
+  const yesterdayKey = shiftDateKey(todayKey, -1);
+
+  let nextStreak = 1;
+  let streakIncremented = true;
+  if (progress.lastPracticeDate === todayKey) {
+    nextStreak = Math.max(1, progress.streakDays);
+    streakIncremented = false;
+  } else if (progress.lastPracticeDate === yesterdayKey) {
+    nextStreak = progress.streakDays + 1;
+    streakIncremented = true;
+  }
+
+  const cutoffKey = shiftDateKey(todayKey, -60);
+  const nextXpByDate = {};
+  for (const [k, v] of Object.entries(progress.xpByDate)) {
+    if (k >= cutoffKey) nextXpByDate[k] = v;
+  }
+  const safeXp = Math.max(0, Number(xpEarned) || 0);
+  nextXpByDate[todayKey] = prevTodayXp + safeXp;
+
+  const nextCompletedLessons = { ...progress.completedLessons };
+  if (lessonId) {
+    const prev = nextCompletedLessons[lessonId] || { completions: 0, bestAccuracy: 0, stars: 0, lastAt: 0 };
+    const acc = Math.max(0, Math.min(100, Math.round(accuracyPct)));
+    const earnedStars = acc >= 95 ? 3 : acc >= 80 ? 2 : 1;
+    nextCompletedLessons[lessonId] = {
+      completions: prev.completions + 1,
+      bestAccuracy: Math.max(prev.bestAccuracy, acc),
+      stars: Math.max(prev.stars, earnedStars),
+      lastAt: Date.now(),
+    };
+  }
+
+  let nextDailyQuizDates = progress.dailyQuizDates.filter((d) => d >= cutoffKey);
+  if (isDailyQuiz && !nextDailyQuizDates.includes(todayKey)) {
+    nextDailyQuizDates.push(todayKey);
+  }
+
+  const next = saveDailyProgress({
+    ...progress,
+    xp: progress.xp + safeXp,
+    streakDays: nextStreak,
+    bestStreakDays: Math.max(progress.bestStreakDays, nextStreak),
+    lastPracticeDate: todayKey,
+    xpByDate: nextXpByDate,
+    completedLessons: nextCompletedLessons,
+    dailyQuizDates: nextDailyQuizDates,
+  });
+
+  const goalJustMet =
+    prevTodayXp < next.dailyGoalXp && nextXpByDate[todayKey] >= next.dailyGoalXp;
+
+  return {
+    progress: next,
+    status: getDailyStatus(next, todayKey),
+    streakIncremented,
+    goalJustMet,
+    xpEarned: safeXp,
+  };
 }

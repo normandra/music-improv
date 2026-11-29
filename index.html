@@ -7,7 +7,7 @@
     <title>FretLab — Guitar Study Bench</title>
     <meta
       name="description"
-      content="Interactive guitar fretboard trainer, chord &amp; inversion lab, pentatonic target mapper, guide-tone lines, and jazz backing track."
+      content="Interactive guitar learning path and daily quiz trainer: fretboard notes, inversions, Drop 2 jazz chords, pentatonic targets, and guide-tone lines."
     />
     <link
       rel="icon"
@@ -48,7 +48,10 @@
         </div>
 
         <nav class="primary-nav" role="tablist" aria-label="Primary Studio Modes">
-          <button type="button" class="nav-tab is-active" data-mode="fretboard" role="tab">
+          <button type="button" class="nav-tab is-active" data-mode="daily" role="tab">
+            Daily
+          </button>
+          <button type="button" class="nav-tab" data-mode="fretboard" role="tab">
             Fretboard
           </button>
           <button type="button" class="nav-tab" data-mode="chords" role="tab">
@@ -129,6 +132,14 @@
             <h3>Global</h3>
             <div class="shortcut-row"><span>Toggle Shortcuts</span><span class="shortcut-keys"><kbd>?</kbd></span></div>
             <div class="shortcut-row"><span>Close Popover / Modal</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
+          </div>
+          <div class="shortcut-group">
+            <h3>Daily Quiz</h3>
+            <div class="shortcut-row"><span>Pick Choice (Chords / Inversions)</span><span class="shortcut-keys"><kbd>1</kbd>–<kbd>4</kbd></span></div>
+            <div class="shortcut-row"><span>Note Keybed (Natural / # / -)</span><span class="shortcut-keys"><kbd>A</kbd>–<kbd>G</kbd></span></div>
+            <div class="shortcut-row"><span>Hear Reference Audio</span><span class="shortcut-keys"><kbd>R</kbd></span></div>
+            <div class="shortcut-row"><span>Check Shape / Continue</span><span class="shortcut-keys"><kbd>Enter</kbd> / <kbd>Space</kbd></span></div>
+            <div class="shortcut-row"><span>Exit Active Quiz</span><span class="shortcut-keys"><kbd>Esc</kbd></span></div>
           </div>
           <div class="shortcut-group">
             <h3>Fretboard</h3>
