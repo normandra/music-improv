@@ -23,6 +23,7 @@ const settingsPopover = document.getElementById('settings-popover');
 const btnNotation = document.getElementById('btn-notation');
 const btnTone = document.getElementById('btn-tone');
 const btnMute = document.getElementById('btn-mute');
+const btnInstallApp = document.getElementById('btn-install-app');
 const btnHelp = document.getElementById('btn-help');
 const helpModal = document.getElementById('help-modal');
 const btnCloseHelp = document.getElementById('btn-close-help');
@@ -32,6 +33,7 @@ const synth = new GuitarSynth({ muted: settings.muted, tone: settings.tone });
 let activeController = null;
 let lastMicReading = null;
 let micErrorTimer = null;
+let deferredInstallPrompt = null;
 
 const fretboardSession = { attempts: 0, correct: 0, streak: 0, bestStreak: 0 };
 const chordSession = { sessionCorrect: 0, sessionAttempts: 0 };
@@ -267,3 +269,40 @@ mountMode(
     ? settings.activeMode
     : 'daily'
 );
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  if (btnInstallApp) btnInstallApp.classList.remove('hidden');
+});
+
+window.addEventListener('appinstalled', () => {
+  deferredInstallPrompt = null;
+  if (btnInstallApp) btnInstallApp.classList.add('hidden');
+});
+
+if (btnInstallApp) {
+  btnInstallApp.addEventListener('click', async () => {
+    if (!deferredInstallPrompt) return;
+    setSettingsOpen(false);
+    deferredInstallPrompt.prompt();
+    try {
+      await deferredInstallPrompt.userChoice;
+    } catch {
+      // Ignore canceled prompt errors
+    }
+    deferredInstallPrompt = null;
+    btnInstallApp.classList.add('hidden');
+  });
+}
+
+if (
+  'serviceWorker' in navigator &&
+  (window.location.protocol === 'https:' ||
+    window.location.hostname === 'localhost' ||
+    window.location.hostname === '127.0.0.1')
+) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
+  });
+}

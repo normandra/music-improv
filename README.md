@@ -29,9 +29,10 @@ A focused, zero-dependency guitar practice bench built for moving past shape mem
 - **Guide-Tone Lines**: Walk `3rd & 7th` dyads on strings `4–3` or `3–2` across progressions with next-chord ghost resolution rings, self-quiz mode, and live mic verification.
 - **Chart & Backing Loop**: Enter or load jazz standards (`| Cm7 | F7 | Bbmaj7 |`), save custom charts in `localStorage`, and loop with a synthesized **Walking Bass + Swung Ride Cymbal + Guitar Comp** (`Mixer ▾` for BPM, beats per chord, and track toggles).
 
-### Live Microphone & Audio
+### Live Microphone, Audio & Offline App Install (PWA)
 - **Mic**: Browser `getUserMedia` + YIN autocorrelation pitch detection works hands-free in `Daily` quizzes, `Identify`, `Find`, `Intervals`, `Hands-Free`, and `Guide-Tone Lines`.
 - **Synth Audio**: Built-in Web Audio Karplus-Strong guitar synth (`Jazz` & `Acoustic` tones) plus `Flats (♭)` / `Sharps (♯)` notation under the `⚙` settings menu.
+- **Installable App (PWA)**: Includes `manifest.webmanifest`, PNG icons (`192`, `512`, maskable, and Apple touch), and offline caching via `sw.js` so Android/iOS/desktop browsers can install FretLab to the home screen and run offline.
 
 ## Local Development
 
